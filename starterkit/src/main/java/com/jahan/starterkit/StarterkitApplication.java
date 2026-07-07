@@ -1,6 +1,7 @@
 package com.jahan.starterkit;
 
 import com.jahan.starterkit.shared.dto.ApiResponse;
+import com.jahan.starterkit.shared.exception.BusinessException;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import java.time.LocalDateTime;
@@ -12,9 +13,9 @@ public class StarterkitApplication {
 		SpringApplication.run(StarterkitApplication.class, args);
 ApiResponse <String> response = new ApiResponse<>(true,"op","hello",LocalDateTime.now());
 System.out.println(response.isSuccess());
-System.out.println(response.getMessage());
-System.out.println(response.getData());
-System.out.println(response.getTimestamp());
+
+
+throw new BusinessException("Business Error");
 
 	}
 
