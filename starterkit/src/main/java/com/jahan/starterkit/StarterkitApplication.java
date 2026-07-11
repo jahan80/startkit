@@ -12,11 +12,11 @@ public class StarterkitApplication {
         SpringApplication.run(StarterkitApplication.class, args);
 
 //test 	ApiResponse
-        ApiResponse<String> response = new ApiResponse<>(true, "op", "hello", LocalDateTime.now());
-        System.out.println(response.isSuccess());
+//        ApiResponse<String> response = new ApiResponse<>(true, "op", "hello", LocalDateTime.now());
+//        System.out.println(response.isSuccess());
 
 //test BusinessException
-        throw new BusinessException("Business Error");
+//        throw new BusinessException("Business Error");
 
     }
 
