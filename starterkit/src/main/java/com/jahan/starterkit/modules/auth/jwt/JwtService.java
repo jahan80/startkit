@@ -1,10 +1,11 @@
 package com.jahan.starterkit.modules.auth.jwt;
 
-import com.jahan.starterkit.modules.user.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
@@ -15,7 +16,11 @@ import java.util.Date;
 @Service
 public class JwtService {
 
+    private static final Logger log =
+            LoggerFactory.getLogger(JwtService.class);
+
     // ===== Fields =====
+
     @Value("${jwt.secret}")
     private String secret;
 
@@ -23,7 +28,11 @@ public class JwtService {
     private long expiration;
 
     // ===== Public Methods =====
-     public String generateToken(UserDetails userDetails) {
+
+    public String generateToken(UserDetails userDetails) {
+
+        log.info("Generating JWT for user: {}", userDetails.getUsername());
+
         return Jwts.builder()
                 .subject(userDetails.getUsername())
                 .issuedAt(new Date())
@@ -33,29 +42,30 @@ public class JwtService {
     }
 
     public String extractUsername(String token) {
+
         return extractAllClaims(token).getSubject();
     }
 
     public Date extractExpiration(String token) {
+
         return extractAllClaims(token).getExpiration();
     }
 
     public boolean isTokenValid(String token, UserDetails userDetails) {
-        String username = extractUsername(token);
-        return username.equals(userDetails.getUsername())
+
+        return extractUsername(token).equals(userDetails.getUsername())
                 && !isTokenExpired(token);
     }
 
     // ===== Private Methods =====
-    private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
-    }
 
     private boolean isTokenExpired(String token) {
+
         return extractExpiration(token).before(new Date());
     }
 
     private Claims extractAllClaims(String token) {
+
         return Jwts.parser()
                 .verifyWith(getSigningKey())
                 .build()
@@ -63,4 +73,10 @@ public class JwtService {
                 .getPayload();
     }
 
+    private SecretKey getSigningKey() {
+
+        return Keys.hmacShaKeyFor(
+                Decoders.BASE64.decode(secret)
+        );
+    }
 }

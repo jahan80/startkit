@@ -18,9 +18,15 @@ import org.springframework.security.core.Authentication;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Service
 public class AuthService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(AuthService.class);
+
 
     // ===== Fields =====
     private final UserRepository userRepository;
@@ -39,21 +45,19 @@ public class AuthService {
     }
 
     // ===== Public Methods =====
+
     public ApiResponse<LoginResponse> login(LoginRequest request) {
-        ApiResponse<LoginResponse> response = new ApiResponse<>();
+
+
+        log.info("========== LOGIN START ==========");
+
         validateLogin(request);
+
         String username = request.getUsername();
         String password = request.getPassword();
 
+        log.info("Username = {}", username);
 
-      //Optional<User> userOptional = userRepository.findByUsername(username);
-      //if (userOptional.isEmpty()) {
-      //    throw new BusinessException("Invalid username or password.");
-      //}
-      //User user = userOptional.get();
-      //if (!passwordEncoder.matches(password, user.getPassword())) {
-      //    throw new BusinessException("Invalid username or password.");
-      //}
         Authentication authentication =
                 authenticationManager.authenticate(
                         new UsernamePasswordAuthenticationToken(
@@ -61,18 +65,30 @@ public class AuthService {
                                 password
                         )
                 );
+
+        log.info("Authentication successful");
+
         UserDetails userDetails =
                 (UserDetails) authentication.getPrincipal();
 
+        log.info("UserDetails loaded : {}", userDetails.getUsername());
+
         String token = jwtService.generateToken(userDetails);
-        response.setSuccess(true);
-        response.setMessage("Login successful.");
+
+        log.info("JWT generated successfully");
+
         LoginResponse loginResponse = new LoginResponse();
         loginResponse.setUsername(userDetails.getUsername());
         loginResponse.setToken(token);
 
+        ApiResponse<LoginResponse> response = new ApiResponse<>();
+        response.setSuccess(true);
+        response.setMessage("Login successful.");
         response.setData(loginResponse);
         response.setTimestamp(LocalDateTime.now());
+
+        log.info("========== LOGIN END JAHAN ==========");
+
         return response;
     }
 

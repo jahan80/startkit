@@ -1,4 +1,4 @@
-package com.jahan.starterkit.shared.config;
+package com.jahan.starterkit.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
