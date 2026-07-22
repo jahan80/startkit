@@ -15,7 +15,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-
+import com.jahan.starterkit.modules.audit.dto.AuditLogRequest;
+import com.jahan.starterkit.modules.audit.enums.AuditAction;
+import com.jahan.starterkit.modules.audit.service.AuditLogService;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -33,15 +35,21 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
+    private final AuditLogService auditLogService;
 
     // ===== Constructor =====
-    public AuthService(UserRepository userRepository,
-                       PasswordEncoder passwordEncoder,
-                       JwtService jwtService,AuthenticationManager authenticationManager) {
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            AuthenticationManager authenticationManager,
+            AuditLogService auditLogService
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
-        this.authenticationManager=authenticationManager;
+        this.authenticationManager = authenticationManager;
+        this.auditLogService = auditLogService;
     }
 
     // ===== Public Methods =====
@@ -74,8 +82,26 @@ public class AuthService {
         log.info("UserDetails loaded : {}", userDetails.getUsername());
 
         String token = jwtService.generateToken(userDetails);
-
         log.info("JWT generated successfully");
+
+        User user = userRepository
+                .findByUsername(userDetails.getUsername())
+                .orElseThrow(() -> new BusinessException("User not found."));
+
+        AuditLogRequest audit = new AuditLogRequest();
+
+        audit.setUserId(user.getId());
+        audit.setUsername(user.getUsername());
+        audit.setAction(AuditAction.LOGIN);
+        audit.setEntityName("User");
+        audit.setEntityId(user.getId());
+        audit.setDescription("User logged in successfully");
+        audit.setIpAddress("127.0.0.1");
+        audit.setHttpMethod("POST");
+        audit.setEndpoint("/auth/login");
+        audit.setSuccess(true);
+
+        auditLogService.log(audit);
 
         LoginResponse loginResponse = new LoginResponse();
         loginResponse.setUsername(userDetails.getUsername());
@@ -87,10 +113,11 @@ public class AuthService {
         response.setData(loginResponse);
         response.setTimestamp(LocalDateTime.now());
 
-        log.info("========== LOGIN END JAHAN ==========");
+        log.info("========== LOGIN END ==========");
 
         return response;
     }
+
 
     public ApiResponse<RegisterResponse> register(RegisterRequest request) {
         ApiResponse<RegisterResponse> response = new ApiResponse<>();
