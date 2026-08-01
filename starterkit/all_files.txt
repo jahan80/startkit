@@ -1,0 +1,2890 @@
+package com.jahan.starterkit;
+
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class StarterkitApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(StarterkitApplication.class, args);
+
+    }
+
+}
+package com.jahan.starterkit.config;
+
+import com.jahan.starterkit.modules.auth.jwt.JwtAuthenticationFilter;
+import com.jahan.starterkit.modules.auth.security.CustomUserDetailsService;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.List;
+
+@Configuration
+public class SecurityConfig {
+
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final CustomUserDetailsService userDetailsService;
+
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            CustomUserDetailsService userDetailsService) {
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.userDetailsService = userDetailsService;
+    }
+
+    // ===== Beans =====
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationProvider authenticationProvider() {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
+        provider.setUserDetailsService(userDetailsService);
+        provider.setPasswordEncoder(passwordEncoder());
+        return provider;
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager(
+            AuthenticationConfiguration configuration) throws Exception {
+        return configuration.getAuthenticationManager();
+    }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration configuration = new CorsConfiguration();
+
+        // ✅ Originهای مجاز (React/Vite)
+        configuration.setAllowedOrigins(List.of(
+                "http://localhost:5173",    // Vite (پیش‌فرض)
+                "http://localhost:3000",    // Create React App
+                "http://localhost:4200",    // Angular
+                "http://localhost:5174"     // Vite (پورت دیگر)
+        ));
+
+        // ✅ متدهای HTTP مجاز
+        configuration.setAllowedMethods(List.of(
+                "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"
+        ));
+
+        // ✅ Headers مجاز
+        configuration.setAllowedHeaders(List.of(
+                "Authorization",
+                "Content-Type",
+                "X-Requested-With",
+                "Accept",
+                "Origin",
+                "Access-Control-Request-Method",
+                "Access-Control-Request-Headers"
+        ));
+
+        // ✅ اجازه دادن به Credentials
+        configuration.setAllowCredentials(true);
+
+        // ✅ زمان کش CORS (یک ساعت)
+        configuration.setMaxAge(3600L);
+
+        // ✅ ثبت تنظیمات برای همه مسیرها
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+
+        return source;
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http
+                // غیرفعال کردن CSRF
+                .csrf(csrf -> csrf.disable())
+
+                // تنظیمات CORS
+                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+
+                // مدیریت Session (Stateless)
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+
+                // تنظیم دسترسی‌ها
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(
+                                "/auth/login",
+                                "/auth/register",
+                                "/auth/refresh",        // ← اضافه شد
+                                "/auth/logout",         // ← اضافه شد
+                                "/auth/verify",         // ← اضافه شد
+                                "/auth/resend-verification", // ← اضافه شد
+                                "/auth/forgot-password", // ← اضافه شد
+                                "/auth/reset-password", // ← اضافه شد
+                                "/auth/request-otp",        // ← اضافه شد
+                                "/auth/verify-otp",         // ← اضافه شد
+                                "/h2-console/**",
+                                "/swagger-ui/**",
+                                "/api/email/**",
+                                "/v3/api-docs/**",
+                                "/swagger-ui.html",
+                                "/actuator/**"
+                        ).permitAll()
+                        .anyRequest().authenticated()
+                )
+
+                // اضافه کردن JWT Filter
+                .addFilterBefore(
+                        jwtAuthenticationFilter,
+                        UsernamePasswordAuthenticationFilter.class
+                );
+
+        return http.build();
+    }
+}package com.jahan.starterkit.modules.auth.entity;
+
+import jakarta.persistence.*;
+import lombok.Data;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Entity
+@Table(name = "verification_tokens")
+@Data
+public class VerificationToken {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true)
+    private String token;
+
+    @Column(nullable = false)
+    private String username;
+
+    @Column(name = "expiry_date", nullable = false)
+    private LocalDateTime expiryDate;
+
+    private boolean used = false;
+
+    // ===== OTP Fields =====
+
+    @Column(name = "otp_code")
+    private String otpCode;
+
+    @Column(name = "otp_expiry")
+    private LocalDateTime otpExpiry;
+
+    @Column(name = "otp_used")
+    private boolean otpUsed = false;
+
+    @Column(name = "otp_attempts")
+    private int otpAttempts = 0;
+
+    @Column(name = "verification_type", nullable = false)
+    private String verificationType; // "LINK" or "OTP"
+
+    // ===== Constructors =====
+
+    public VerificationToken() {}
+
+    // ===== Constructor for LINK =====
+    public VerificationToken(String username, int expiryInMinutes) {
+        this.token = UUID.randomUUID().toString();
+        this.username = username;
+        this.expiryDate = LocalDateTime.now().plusMinutes(expiryInMinutes);
+        this.verificationType = "LINK";
+        this.used = false;
+    }
+
+    // ===== Constructor for OTP =====
+    public VerificationToken(String username, String otpCode, int expiryInMinutes) {
+        this.token = UUID.randomUUID().toString();
+        this.username = username;
+        this.expiryDate = LocalDateTime.now().plusMinutes(expiryInMinutes);
+        this.otpCode = otpCode;
+        this.otpExpiry = LocalDateTime.now().plusMinutes(expiryInMinutes);
+        this.verificationType = "OTP";
+        this.used = false;
+        this.otpUsed = false;
+        this.otpAttempts = 0;
+    }
+
+    // ===== Methods =====
+
+    public boolean isExpired() {
+        return LocalDateTime.now().isAfter(expiryDate);
+    }
+
+    public boolean isOtpExpired() {
+        return otpExpiry != null && LocalDateTime.now().isAfter(otpExpiry);
+    }
+
+    public boolean isOtpValid() {
+        return otpCode != null && !otpUsed && !isOtpExpired();
+    }
+
+    public boolean isLinkValid() {
+        return !used && !isExpired();
+    }
+}package com.jahan.starterkit.modules.auth.repository;
+
+import com.jahan.starterkit.modules.auth.entity.VerificationToken;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+
+@Repository
+public interface VerificationTokenRepository extends JpaRepository<VerificationToken, Long> {
+    Optional<VerificationToken> findByToken(String token);
+    Optional<VerificationToken> findByUsername(String username);
+    void deleteByUsername(String username);
+}package com.jahan.starterkit.modules.auth;
+
+import com.jahan.starterkit.modules.auth.dto.LoginRequest;
+import com.jahan.starterkit.modules.auth.dto.LoginResponse;
+import com.jahan.starterkit.modules.auth.dto.RegisterRequest;
+import com.jahan.starterkit.modules.auth.dto.RegisterResponse;
+import com.jahan.starterkit.modules.auth.service.AuthService;
+import com.jahan.starterkit.modules.user.dto.UserResponseDto;
+import com.jahan.starterkit.modules.user.service.UserService;
+import com.jahan.starterkit.shared.dto.ApiResponse;
+import com.jahan.starterkit.shared.exception.BusinessException;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/auth")
+public class AuthController {
+
+    private final AuthService authService;
+    private final UserService userService;
+
+    public AuthController(AuthService authService, UserService userService) {
+        this.authService = authService;
+        this.userService = userService;
+    }
+
+    @PostMapping("/login")
+    public ApiResponse<LoginResponse> login(
+            @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        return authService.login(request, httpRequest);
+    }
+
+    @PostMapping("/register")
+    public ApiResponse<RegisterResponse> register(
+            @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        return authService.register(request, httpRequest);
+    }
+
+    @PostMapping("/refresh")
+    public ApiResponse<LoginResponse> refreshToken(@RequestParam String refreshToken) {
+        return authService.refreshToken(refreshToken);
+    }
+
+    @PostMapping("/logout")
+    public ApiResponse<Void> logout(@RequestParam String refreshToken) {
+        authService.logout(refreshToken);
+        return new ApiResponse<>(true, "Logout successful.", null);
+    }
+
+    @GetMapping("/verify")
+    public ApiResponse<Void> verifyEmail(@RequestParam String token) {
+        return authService.verifyEmail(token);
+    }
+
+    @PostMapping("/resend-verification")
+    public ApiResponse<Void> resendVerificationEmail(@RequestParam String username) {
+        return authService.resendVerificationEmail(username);
+    }
+
+    @PostMapping("/forgot-password")
+    public ApiResponse<Void> forgotPassword(@RequestParam String email) {
+        authService.forgotPassword(email);
+        return new ApiResponse<>(true, "Password reset email sent successfully.", null);
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<Void> resetPassword(
+            @RequestParam String token,
+            @RequestParam String newPassword,
+            @RequestParam String confirmPassword
+    ) {
+        authService.resetPassword(token, newPassword, confirmPassword);
+        return new ApiResponse<>(true, "Password reset successfully.", null);
+    }
+
+    @GetMapping("/me")
+    public ApiResponse<UserResponseDto> me() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getName())) {
+            throw new BusinessException("User is not authenticated");
+        }
+
+        String username = authentication.getName();
+        UserResponseDto userProfile = userService.getUserProfile(username);
+
+        return new ApiResponse<>(true, "User profile fetched successfully.", userProfile);
+    }
+    // ================================================================
+//  OTP VERIFICATION ENDPOINTS
+// ================================================================
+
+    /**
+     * درخواست OTP برای تایید ایمیل
+     */
+    @PostMapping("/request-otp")
+    public ApiResponse<Void> requestOtp(@RequestParam String username) {
+        return authService.requestOtp(username);
+    }
+
+    /**
+     * تایید ایمیل با OTP
+     */
+    @PostMapping("/verify-otp")
+    public ApiResponse<Void> verifyWithOtp(
+            @RequestParam String username,
+            @RequestParam String otpCode
+    ) {
+        return authService.verifyWithOtp(username, otpCode);
+    }
+}package com.jahan.starterkit.modules.auth.jwt;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.util.Date;
+
+@Service
+public class JwtService {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtService.class);
+
+    // ===== Fields =====
+
+    @Value("${jwt.secret}")
+    private String secret;
+
+    @Value("${jwt.expiration}")
+    private long expiration;
+
+    @Value("${jwt.refresh-expiration}")
+    private long refreshExpiration;
+
+    // ===== Public Methods - Access Token =====
+
+    public String generateToken(UserDetails userDetails) {
+        log.info("Generating JWT for user: {}", userDetails.getUsername());
+
+        return Jwts.builder()
+                .subject(userDetails.getUsername())
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + expiration))
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    public String extractUsername(String token) {
+        return extractAllClaims(token).getSubject();
+    }
+
+    public Date extractExpiration(String token) {
+        return extractAllClaims(token).getExpiration();
+    }
+
+    public boolean isTokenValid(String token, UserDetails userDetails) {
+        return extractUsername(token).equals(userDetails.getUsername())
+                && !isTokenExpired(token);
+    }
+
+    // ===== Public Methods - Refresh Token =====
+
+    public String generateRefreshToken(UserDetails userDetails) {
+        log.info("Generating Refresh Token for user: {}", userDetails.getUsername());
+
+        return Jwts.builder()
+                .subject(userDetails.getUsername())
+                .issuedAt(new Date())
+                .expiration(new Date(System.currentTimeMillis() + refreshExpiration))
+                .signWith(getSigningKey())
+                .compact();
+    }
+
+    public boolean validateRefreshToken(String token) {
+        try {
+            extractAllClaims(token);
+            return !isTokenExpired(token);
+        } catch (Exception e) {
+            log.warn("Invalid refresh token: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    // ===== Private Methods =====
+
+    private boolean isTokenExpired(String token) {
+        return extractExpiration(token).before(new Date());
+    }
+
+    private Claims extractAllClaims(String token) {
+        return Jwts.parser()
+                .verifyWith(getSigningKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+    }
+
+    private SecretKey getSigningKey() {
+        return Keys.hmacShaKeyFor(
+                Decoders.BASE64.decode(secret)
+        );
+    }
+}package com.jahan.starterkit.modules.auth.jwt;
+
+import com.jahan.starterkit.modules.auth.security.CustomUserDetailsService;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Component;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+@Component
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(JwtAuthenticationFilter.class);
+
+    // ===== Fields =====
+    private final JwtService jwtService;
+    private final CustomUserDetailsService userDetailsService;
+
+    // ===== Constructor =====
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            CustomUserDetailsService userDetailsService) {
+
+        this.jwtService = jwtService;
+        this.userDetailsService = userDetailsService;
+    }
+
+    // ===== Override Methods =====
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain)
+            throws ServletException, IOException {
+
+        String authHeader = request.getHeader("Authorization");
+
+        if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        String token = authHeader.substring(7);
+
+        String username = jwtService.extractUsername(token);
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (username != null && authentication == null) {
+
+            UserDetails userDetails =
+                    userDetailsService.loadUserByUsername(username);
+
+            if (jwtService.isTokenValid(token, userDetails)) {
+
+                UsernamePasswordAuthenticationToken authenticationToken =
+                        new UsernamePasswordAuthenticationToken(
+                                userDetails,
+                                null,
+                                userDetails.getAuthorities()
+                        );
+
+                authenticationToken.setDetails(
+                        new WebAuthenticationDetailsSource().buildDetails(request)
+                );
+
+                SecurityContextHolder.getContext()
+                        .setAuthentication(authenticationToken);
+
+            } else {
+
+                log.warn("Invalid JWT token received.");
+
+            }
+        }
+
+        filterChain.doFilter(request, response);
+    }
+}package com.jahan.starterkit.modules.auth.service;
+
+import com.jahan.starterkit.modules.auth.dto.LoginRequest;
+import com.jahan.starterkit.modules.auth.dto.LoginResponse;
+import com.jahan.starterkit.modules.auth.dto.RegisterRequest;
+import com.jahan.starterkit.modules.auth.dto.RegisterResponse;
+import com.jahan.starterkit.modules.auth.entity.VerificationToken;
+import com.jahan.starterkit.modules.auth.jwt.JwtService;
+import com.jahan.starterkit.modules.user.entity.User;
+import com.jahan.starterkit.shared.dto.ApiResponse;
+import com.jahan.starterkit.shared.exception.BadRequestException;
+import com.jahan.starterkit.shared.exception.ConflictException;
+import com.jahan.starterkit.shared.exception.ResourceNotFoundException;
+import com.jahan.starterkit.shared.exception.UnauthorizedException;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
+    private final AuthenticationManager authenticationManager;
+    private final AuthValidationService validationService;
+    private final AuthUserService userService;
+    private final AuthTokenService tokenService;
+    private final AuthEmailService emailService;
+    private final JwtService jwtService;
+
+    public AuthService(
+            AuthenticationManager authenticationManager,
+            AuthValidationService validationService,
+            AuthUserService userService,
+            AuthTokenService tokenService,
+            AuthEmailService emailService,
+            JwtService jwtService
+    ) {
+        this.authenticationManager = authenticationManager;
+        this.validationService = validationService;
+        this.userService = userService;
+        this.tokenService = tokenService;
+        this.emailService = emailService;
+        this.jwtService = jwtService;
+    }
+
+    // ================================================================
+    //  LOGIN
+    // ================================================================
+
+    public ApiResponse<LoginResponse> login(LoginRequest request, HttpServletRequest httpRequest) {
+        log.info("========== LOGIN START ==========");
+
+        validationService.validateLogin(request);
+
+        String username = request.getUsername();
+        String password = request.getPassword();
+        log.info("Login attempt for username: {}", username);
+
+        Authentication authentication = authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(username, password)
+        );
+
+        UserDetails userDetails = (UserDetails) authentication.getPrincipal();
+        User user = userService.findByUsername(userDetails.getUsername());
+
+        if (!user.isVerified()) {
+            throw new UnauthorizedException("Please verify your email first. Check your inbox.");
+        }
+
+        String accessToken = tokenService.generateAccessToken(userDetails);
+        String refreshToken = tokenService.generateRefreshToken(userDetails);
+        tokenService.saveRefreshToken(user, refreshToken);
+        userService.updateUser(user);
+
+        LoginResponse loginResponse = new LoginResponse();
+        loginResponse.setUsername(user.getUsername());
+        loginResponse.setToken(accessToken);
+        loginResponse.setRefreshToken(refreshToken);
+
+        log.info("========== LOGIN END ==========");
+        return new ApiResponse<>(true, "Login successful.", loginResponse);
+    }
+
+    // ================================================================
+    //  REGISTER
+    // ================================================================
+
+    @Transactional
+    public ApiResponse<RegisterResponse> register(RegisterRequest request, HttpServletRequest httpRequest) {
+        log.info("========== REGISTER START ==========");
+
+        validationService.validateRegister(request);
+
+        String username = request.getUsername();
+        String email = request.getEmail();
+        String password = request.getPassword();
+        String verificationMethod = request.getVerificationMethod();
+        log.info("Registration attempt for username: {}, email: {}, verificationMethod: {}", username, email, verificationMethod);
+
+        userService.checkUsernameExists(username);
+        userService.checkEmailExists(email);
+
+        User user = userService.createUser(username, email, password);
+
+        RegisterResponse registerResponse = new RegisterResponse();
+        registerResponse.setUsername(user.getUsername());
+
+        // ===== انتخاب روش تایید =====
+        if ("OTP".equalsIgnoreCase(verificationMethod)) {
+            // روش OTP
+            String otp = emailService.generateOtp(username);
+            emailService.sendOtpEmail(email, otp);
+
+            log.info("========== REGISTER END (OTP) ==========");
+            return new ApiResponse<>(
+                    true,
+                    "Registration successful. OTP sent to your email. Please verify with OTP.",
+                    registerResponse
+            );
+        } else {
+            // روش LINK (پیش‌فرض)
+            String verificationToken = emailService.generateVerificationToken(username);
+            emailService.sendVerificationEmail(email, verificationToken);
+
+            log.info("========== REGISTER END (LINK) ==========");
+            return new ApiResponse<>(
+                    true,
+                    "Registration successful. Please check your email to verify your account.",
+                    registerResponse
+            );
+        }
+    }
+
+    // ================================================================
+    //  REFRESH TOKEN
+    // ================================================================
+
+    public ApiResponse<LoginResponse> refreshToken(String refreshToken) {
+        log.info("========== REFRESH TOKEN START ==========");
+
+        tokenService.validateRefreshToken(refreshToken);
+        String username = tokenService.extractUsernameFromRefreshToken(refreshToken);
+        User user = userService.findByUsername(username);
+        tokenService.validateRefreshTokenMatch(user, refreshToken);
+
+        UserDetails userDetails = org.springframework.security.core.userdetails.User
+                .withUsername(user.getUsername())
+                .password(user.getPassword())
+                .authorities("ROLE_" + user.getRole().name())
+                .build();
+
+        String newAccessToken = tokenService.generateAccessToken(userDetails);
+
+        LoginResponse loginResponse = new LoginResponse();
+        loginResponse.setUsername(user.getUsername());
+        loginResponse.setToken(newAccessToken);
+        loginResponse.setRefreshToken(refreshToken);
+
+        log.info("========== REFRESH TOKEN END ==========");
+        return new ApiResponse<>(true, "Token refreshed successfully.", loginResponse);
+    }
+
+    // ================================================================
+    //  LOGOUT
+    // ================================================================
+
+    @Transactional
+    public void logout(String refreshToken) {
+        log.info("========== LOGOUT START ==========");
+
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new BadRequestException("Refresh token is required");
+        }
+
+        User user = userService.findByRefreshToken(refreshToken);
+        tokenService.clearRefreshToken(user);
+        userService.updateUser(user);
+
+        log.info("User logged out successfully: {}", user.getUsername());
+        log.info("========== LOGOUT END ==========");
+    }
+
+    // ================================================================
+    //  EMAIL VERIFICATION (LINK)
+    // ================================================================
+
+    @Transactional
+    public ApiResponse<Void> verifyEmail(String token) {
+        log.info("========== VERIFY EMAIL START ==========");
+
+        try {
+            VerificationToken verificationToken = emailService.validateLinkToken(token);
+            User user = userService.findByUsername(verificationToken.getUsername());
+
+            if (user.isVerified()) {
+                return new ApiResponse<>(false, "Email already verified. Please login.", null);
+            }
+
+            userService.verifyUser(user);
+            emailService.markLinkTokenAsUsed(verificationToken);
+
+            log.info("Email verified successfully for user: {}", user.getUsername());
+            return new ApiResponse<>(true, "Email verified successfully. You can now login.", null);
+
+        } catch (ResourceNotFoundException e) {
+            log.warn("Invalid token: {}", token);
+            return new ApiResponse<>(false, "Invalid or expired verification link. Please request a new one.", null);
+
+        } catch (ConflictException e) {
+            log.warn("Token already used or expired: {}", token);
+            return new ApiResponse<>(false, e.getMessage() + " Please request a new verification email.", null);
+        }
+    }
+
+    public ApiResponse<Void> resendVerificationEmail(String username) {
+        log.info("========== RESEND VERIFICATION EMAIL START ==========");
+
+        try {
+            User user = userService.findByUsername(username);
+
+            if (user.isVerified()) {
+                return new ApiResponse<>(false, "Email already verified. Please login.", null);
+            }
+
+            emailService.deleteTokensByUsername(username);
+            String verificationToken = emailService.generateVerificationToken(username);
+            emailService.sendVerificationEmail(user.getEmail(), verificationToken);
+
+            log.info("Verification email resent to: {}", user.getEmail());
+            return new ApiResponse<>(true, "New verification email sent successfully. Please check your inbox.", null);
+
+        } catch (ResourceNotFoundException e) {
+            return new ApiResponse<>(false, "User not found. Please register first.", null);
+        } catch (Exception e) {
+            log.error("Failed to resend verification email: {}", e.getMessage());
+            return new ApiResponse<>(false, "Failed to send verification email. Please try again later.", null);
+        }
+    }
+
+    // ================================================================
+    //  OTP VERIFICATION
+    // ================================================================
+
+    public ApiResponse<Void> requestOtp(String username) {
+        log.info("========== REQUEST OTP START ==========");
+
+        try {
+            User user = userService.findByUsername(username);
+
+            if (user.isVerified()) {
+                return new ApiResponse<>(false, "Email already verified. Please login.", null);
+            }
+
+            String otp = emailService.generateOtp(username);
+            emailService.sendOtpEmail(user.getEmail(), otp);
+
+            log.info("OTP sent to: {}", user.getEmail());
+            return new ApiResponse<>(true, "OTP sent successfully. Please check your email.", null);
+
+        } catch (ResourceNotFoundException e) {
+            return new ApiResponse<>(false, "User not found. Please register first.", null);
+        } catch (Exception e) {
+            log.error("Failed to send OTP: {}", e.getMessage());
+            return new ApiResponse<>(false, "Failed to send OTP. Please try again later.", null);
+        }
+    }
+
+    @Transactional
+    public ApiResponse<Void> verifyWithOtp(String username, String otpCode) {
+        log.info("========== VERIFY WITH OTP START ==========");
+
+        try {
+            User user = userService.findByUsername(username);
+
+            if (user.isVerified()) {
+                return new ApiResponse<>(false, "Email already verified. Please login.", null);
+            }
+
+            boolean isValid = emailService.validateOtp(username, otpCode);
+
+            if (isValid) {
+                userService.verifyUser(user);
+                log.info("User verified with OTP: {}", username);
+                return new ApiResponse<>(true, "Email verified successfully with OTP. You can now login.", null);
+            }
+
+            return new ApiResponse<>(false, "Invalid OTP. Please try again.", null);
+
+        } catch (ResourceNotFoundException e) {
+            return new ApiResponse<>(false, "No OTP found. Please request a new one.", null);
+        } catch (ConflictException e) {
+            return new ApiResponse<>(false, e.getMessage(), null);
+        } catch (Exception e) {
+            log.error("OTP verification failed: {}", e.getMessage());
+            return new ApiResponse<>(false, "OTP verification failed. Please try again.", null);
+        }
+    }
+
+    // ================================================================
+    //  PASSWORD RESET
+    // ================================================================
+
+    public void forgotPassword(String email) {
+        log.info("========== FORGOT PASSWORD START ==========");
+
+        User user = userService.findByEmail(email);
+        emailService.deleteTokensByUsername(user.getUsername());
+
+        String resetToken = emailService.generateResetToken(user.getUsername());
+        emailService.sendPasswordResetEmail(email, resetToken);
+
+        log.info("Password reset email sent to: {}", email);
+        log.info("========== FORGOT PASSWORD END ==========");
+    }
+
+    @Transactional
+    public void resetPassword(String token, String newPassword, String confirmPassword) {
+        log.info("========== RESET PASSWORD START ==========");
+
+        validationService.validatePasswordLength(newPassword);
+        validationService.validatePasswordsMatch(newPassword, confirmPassword);
+
+        VerificationToken resetToken = emailService.validateResetToken(token);
+        User user = userService.findByUsername(resetToken.getUsername());
+
+        userService.updatePassword(user, newPassword);
+        emailService.markLinkTokenAsUsed(resetToken);
+
+        log.info("Password reset successfully for user: {}", user.getUsername());
+        log.info("========== RESET PASSWORD END ==========");
+    }
+
+    // ================================================================
+    //  UTILITY METHODS
+    // ================================================================
+
+    public User getCurrentUser() {
+        Authentication authentication = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getName())) {
+            throw new UnauthorizedException("User is not authenticated");
+        }
+        return userService.findByUsername(authentication.getName());
+    }
+}package com.jahan.starterkit.modules.auth.service;
+
+import com.jahan.starterkit.modules.auth.jwt.JwtService;
+import com.jahan.starterkit.modules.user.entity.User;
+import com.jahan.starterkit.shared.exception.UnauthorizedException;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+
+@Service
+public class AuthTokenService {
+
+    private final JwtService jwtService;
+
+    public AuthTokenService(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
+
+    public String generateAccessToken(UserDetails userDetails) {
+        return jwtService.generateToken(userDetails);
+    }
+
+    public String generateRefreshToken(UserDetails userDetails) {
+        return jwtService.generateRefreshToken(userDetails);
+    }
+
+    public String extractUsernameFromRefreshToken(String refreshToken) {
+        if (!jwtService.validateRefreshToken(refreshToken)) {
+            throw new UnauthorizedException("Invalid or expired refresh token");
+        }
+        return jwtService.extractUsername(refreshToken);
+    }
+
+    public boolean validateRefreshToken(String refreshToken) {
+        return jwtService.validateRefreshToken(refreshToken);
+    }
+
+    public void validateRefreshTokenMatch(User user, String refreshToken) {
+        if (user.getRefreshToken() == null || !user.getRefreshToken().equals(refreshToken)) {
+            throw new UnauthorizedException("Invalid refresh token");
+        }
+
+        if (user.getRefreshTokenExpiry() == null ||
+                user.getRefreshTokenExpiry().isBefore(LocalDateTime.now())) {
+            throw new UnauthorizedException("Refresh token expired");
+        }
+    }
+
+    public void saveRefreshToken(User user, String refreshToken) {
+        user.setRefreshToken(refreshToken);
+        user.setRefreshTokenExpiry(LocalDateTime.now().plusDays(7));
+    }
+
+    public void clearRefreshToken(User user) {
+        user.setRefreshToken(null);
+        user.setRefreshTokenExpiry(null);
+    }
+}package com.jahan.starterkit.modules.auth.service;
+
+import com.jahan.starterkit.modules.auth.entity.VerificationToken;
+import com.jahan.starterkit.modules.auth.repository.VerificationTokenRepository;
+import com.jahan.starterkit.modules.email.service.EmailService;
+import com.jahan.starterkit.shared.exception.ConflictException;
+import com.jahan.starterkit.shared.exception.ResourceNotFoundException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.Random;
+import java.util.UUID;
+
+@Service
+public class AuthEmailService {
+
+    private static final int VERIFICATION_TOKEN_EXPIRY_MINUTES = 1440; // 24 hours
+    private static final int PASSWORD_RESET_TOKEN_EXPIRY_MINUTES = 60; // 1 hour
+    private static final int OTP_EXPIRY_MINUTES = 10; // 10 minutes
+    private static final int MAX_OTP_ATTEMPTS = 3;
+
+    private final VerificationTokenRepository verificationTokenRepository;
+    private final EmailService emailService;
+
+    public AuthEmailService(
+            VerificationTokenRepository verificationTokenRepository,
+            EmailService emailService
+    ) {
+        this.verificationTokenRepository = verificationTokenRepository;
+        this.emailService = emailService;
+    }
+
+    // ================================================================
+    //  LINK VERIFICATION
+    // ================================================================
+
+    public String generateVerificationToken(String username) {
+        verificationTokenRepository.deleteByUsername(username);
+
+        VerificationToken token = new VerificationToken(username, VERIFICATION_TOKEN_EXPIRY_MINUTES);
+        verificationTokenRepository.save(token);
+        return token.getToken();
+    }
+
+    public void sendVerificationEmail(String email, String token) {
+        emailService.sendVerificationEmail(email, token);
+    }
+
+    public VerificationToken validateLinkToken(String token) {
+        VerificationToken verificationToken = verificationTokenRepository.findByToken(token)
+                .orElseThrow(() -> new ResourceNotFoundException("Invalid token"));
+
+        if (!"LINK".equals(verificationToken.getVerificationType())) {
+            throw new ConflictException("Invalid token type");
+        }
+
+        if (verificationToken.isUsed()) {
+            throw new ConflictException("Token already used");
+        }
+
+        if (verificationToken.isExpired()) {
+            throw new ConflictException("Token expired");
+        }
+
+        return verificationToken;
+    }
+
+    public void markLinkTokenAsUsed(VerificationToken token) {
+        token.setUsed(true);
+        verificationTokenRepository.save(token);
+    }
+
+    // ================================================================
+    //  OTP VERIFICATION
+    // ================================================================
+
+    public String generateOtp(String username) {
+        verificationTokenRepository.deleteByUsername(username);
+
+        String otp = String.format("%06d", new Random().nextInt(999999));
+        VerificationToken token = new VerificationToken(username, otp, OTP_EXPIRY_MINUTES);
+        verificationTokenRepository.save(token);
+        return otp;
+    }
+
+    public void sendOtpEmail(String email, String otp) {
+        emailService.sendOtpEmail(email, otp);
+    }
+
+    public boolean validateOtp(String username, String otpCode) {
+        VerificationToken token = verificationTokenRepository.findByUsername(username)
+                .orElseThrow(() -> new ResourceNotFoundException("No OTP found for this user"));
+
+        if (!"OTP".equals(token.getVerificationType())) {
+            throw new ConflictException("Invalid token type");
+        }
+
+        if (token.isOtpUsed()) {
+            throw new ConflictException("OTP already used");
+        }
+
+        if (token.isOtpExpired()) {
+            throw new ConflictException("OTP expired. Please request a new one.");
+        }
+
+        if (token.getOtpAttempts() >= MAX_OTP_ATTEMPTS) {
+            throw new ConflictException("Too many failed attempts. Please request a new OTP.");
+        }
+
+        if (!token.getOtpCode().equals(otpCode)) {
+            token.setOtpAttempts(token.getOtpAttempts() + 1);
+            verificationTokenRepository.save(token);
+            throw new ConflictException("Invalid OTP. " +
+                    (MAX_OTP_ATTEMPTS - token.getOtpAttempts()) + " attempts remaining.");
+        }
+
+        token.setOtpUsed(true);
+        verificationTokenRepository.save(token);
+        return true;
+    }
+
+    // ================================================================
+    //  PASSWORD RESET
+    // ================================================================
+
+    public String generateResetToken(String username) {
+        VerificationToken resetToken = new VerificationToken(username, PASSWORD_RESET_TOKEN_EXPIRY_MINUTES);
+        verificationTokenRepository.save(resetToken);
+        return resetToken.getToken();
+    }
+
+    public void sendPasswordResetEmail(String email, String token) {
+        emailService.sendPasswordResetEmail(email, token);
+    }
+
+    public VerificationToken validateResetToken(String token) {
+        return validateLinkToken(token);
+    }
+
+    // ================================================================
+    //  COMMON METHODS
+    // ================================================================
+
+    public void deleteTokensByUsername(String username) {
+        verificationTokenRepository.deleteByUsername(username);
+    }
+
+    public VerificationToken getTokenByUsername(String username) {
+        return verificationTokenRepository.findByUsername(username)
+                .orElseThrow(() -> new ResourceNotFoundException("No token found for this user"));
+    }
+}package com.jahan.starterkit.modules.auth.service;
+
+import com.jahan.starterkit.modules.user.entity.User;
+import com.jahan.starterkit.modules.user.repository.UserRepository;
+import com.jahan.starterkit.shared.exception.ConflictException;
+import com.jahan.starterkit.shared.exception.ResourceNotFoundException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+public class AuthUserService {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public AuthUserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    // ===== Find Methods =====
+
+    public User findByUsername(String username) {
+        return userRepository.findByUsername(username)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+    }
+
+    public User findByEmail(String email) {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+    }
+
+    public User findByRefreshToken(String refreshToken) {
+        return userRepository.findByRefreshToken(refreshToken)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+    }
+
+    // ===== Check Methods =====
+
+    public void checkUsernameExists(String username) {
+        if (userRepository.findByUsername(username).isPresent()) {
+            throw new ConflictException("Username already exists.");
+        }
+    }
+
+    public void checkEmailExists(String email) {
+        if (userRepository.findByEmail(email).isPresent()) {
+            throw new ConflictException("Email already registered.");
+        }
+    }
+
+    // ===== Save/Update Methods =====
+
+    @Transactional
+    public User createUser(String username, String email, String rawPassword) {
+        User user = new User();
+        user.setUsername(username);
+        user.setEmail(email);
+        user.setPassword(passwordEncoder.encode(rawPassword));
+        user.setVerified(false);
+        user.setCreatedAt(LocalDateTime.now());
+        return userRepository.save(user);
+    }
+
+    @Transactional
+    public void verifyUser(User user) {
+        user.setVerified(true);
+        userRepository.save(user);
+    }
+
+    @Transactional
+    public void updatePassword(User user, String newPassword) {
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+    }
+
+    // ===== متد updateUser - اضافه شد =====
+
+    @Transactional
+    public User updateUser(User user) {
+        return userRepository.save(user);
+    }
+
+    // ===== متدهای کمکی =====
+
+    public boolean existsByUsername(String username) {
+        return userRepository.existsByUsername(username);
+    }
+
+    public boolean existsByEmail(String email) {
+        return userRepository.existsByEmail(email);
+    }
+}package com.jahan.starterkit.modules.auth.service;
+
+import com.jahan.starterkit.modules.auth.dto.LoginRequest;
+import com.jahan.starterkit.modules.auth.dto.RegisterRequest;
+import com.jahan.starterkit.shared.exception.BadRequestException;
+import org.springframework.stereotype.Service;
+
+import java.util.regex.Pattern;
+
+@Service
+public class AuthValidationService {
+
+    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MAX_USERNAME_LENGTH = 50;
+    private static final int MIN_USERNAME_LENGTH = 3;
+    private static final String USERNAME_PATTERN = "^[a-zA-Z0-9._-]{" + MIN_USERNAME_LENGTH + "," + MAX_USERNAME_LENGTH + "}$";
+
+    // ================================================================
+    //  PUBLIC VALIDATION METHODS
+    // ================================================================
+
+    public void validateLogin(LoginRequest request) {
+        if (request == null) {
+            throw new BadRequestException("Request is required");
+        }
+
+        String username = request.getUsername();
+        if (username == null || username.isBlank()) {
+            throw new BadRequestException("Username is required");
+        }
+
+        validateUsernameFormat(username);
+
+        String password = request.getPassword();
+        if (password == null || password.isBlank()) {
+            throw new BadRequestException("Password is required");
+        }
+
+        validatePasswordLength(password);
+    }
+
+    public void validateRegister(RegisterRequest request) {
+        if (request == null) {
+            throw new BadRequestException("Request is required");
+        }
+
+        String username = request.getUsername();
+        if (username == null || username.isBlank()) {
+            throw new BadRequestException("Username is required");
+        }
+
+        validateUsernameFormat(username);
+
+        String email = request.getEmail();
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("Email is required");
+        }
+
+        if (!Pattern.compile("^[A-Za-z0-9+_.-]+@(.+)$").matcher(email).matches()) {
+            throw new BadRequestException("Invalid email format");
+        }
+
+        String password = request.getPassword();
+        if (password == null || password.isBlank()) {
+            throw new BadRequestException("Password is required");
+        }
+
+        validatePasswordLength(password);
+
+        String passwordConfirmation = request.getPasswordConfirmation();
+        if (passwordConfirmation == null || passwordConfirmation.isBlank()) {
+            throw new BadRequestException("Password confirmation is required");
+        }
+
+        if (!password.equals(passwordConfirmation)) {
+            throw new BadRequestException("Passwords do not match");
+        }
+    }
+
+    // ================================================================
+    //  INDIVIDUAL VALIDATION METHODS
+    // ================================================================
+
+    public void validateUsernameFormat(String username) {
+        if (username.length() < MIN_USERNAME_LENGTH || username.length() > MAX_USERNAME_LENGTH) {
+            throw new BadRequestException(
+                    String.format("Username must be between %d and %d characters long",
+                            MIN_USERNAME_LENGTH, MAX_USERNAME_LENGTH)
+            );
+        }
+
+        Pattern pattern = Pattern.compile(USERNAME_PATTERN);
+        if (!pattern.matcher(username).matches()) {
+            throw new BadRequestException(
+                    "Username can only contain letters, numbers, dots, underscores, and hyphens"
+            );
+        }
+    }
+
+    public void validatePasswordLength(String password) {
+        if (password.length() < MIN_PASSWORD_LENGTH) {
+            throw new BadRequestException(
+                    String.format("Password must be at least %d characters long", MIN_PASSWORD_LENGTH)
+            );
+        }
+    }
+
+    public void validatePasswordsMatch(String password, String confirmation) {  // ← اضافه شد
+        if (confirmation == null || confirmation.isBlank()) {
+            throw new BadRequestException("Password confirmation is required");
+        }
+
+        if (!password.equals(confirmation)) {
+            throw new BadRequestException("Passwords do not match");
+        }
+    }
+
+    public void validateEmailFormat(String email) {
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("Email is required");
+        }
+
+        if (!Pattern.compile("^[A-Za-z0-9+_.-]+@(.+)$").matcher(email).matches()) {
+            throw new BadRequestException("Invalid email format");
+        }
+    }
+}package com.jahan.starterkit.modules.auth.security;
+
+import com.jahan.starterkit.modules.user.entity.User;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+
+import java.util.Collection;
+import java.util.List;
+
+public class CustomUserDetails implements UserDetails {
+
+    private final User user;
+
+    public CustomUserDetails(User user) {
+        this.user = user;
+    }
+
+    @Override
+    public Collection<? extends GrantedAuthority> getAuthorities() {
+        if (user.getRole() != null) {
+            return List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+        }
+        return List.of(new SimpleGrantedAuthority("ROLE_USER"));
+    }
+
+    @Override
+    public String getPassword() {
+        return user.getPassword();
+    }
+
+    @Override
+    public String getUsername() {
+        return user.getUsername();
+    }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return true;
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return true;
+    }
+
+    public User getUser() {
+        return user;
+    }
+}package com.jahan.starterkit.modules.auth.security;
+import com.jahan.starterkit.modules.user.repository.UserRepository;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Service;
+@Service
+public class CustomUserDetailsService implements UserDetailsService {
+    private final UserRepository userRepository;
+    public CustomUserDetailsService(final UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+    @Override
+    public UserDetails loadUserByUsername(String username)
+            throws UsernameNotFoundException {
+
+        return userRepository.findByUsername(username)
+                .map(CustomUserDetails::new)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+    }
+}
+package com.jahan.starterkit.modules.auth.dto;
+
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+public class RegisterResponse {
+    private String username;
+}
+package com.jahan.starterkit.modules.auth.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+public class RegisterRequest {
+    @NotBlank(message = "Username is required")
+    @Size(min = 3, max = 50, message = "Username must be between 3 and 50 characters")
+    private String username;
+
+    @NotBlank(message = "Email is required")
+    @Email(message = "Invalid email format")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    @Size(min = 8, message = "Password must be at least 8 characters")
+    private String password;
+
+    @NotBlank(message = "Password confirmation is required")
+    private String passwordConfirmation;
+
+    // ===== جدید: روش تایید (LINK یا OTP) =====
+    private String verificationMethod = "LINK";  // ← این خط باید باشد
+}package com.jahan.starterkit.modules.auth.dto;
+
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+public class LoginRequest {
+    private String username;
+    private String password;
+
+}
+package com.jahan.starterkit.modules.auth.dto;
+
+import lombok.Getter;
+import lombok.Setter;
+
+@Getter
+@Setter
+public class LoginResponse {
+    private String username;
+    private String token;
+    private String refreshToken;  // ← اضافه شد
+}package com.jahan.starterkit.modules.user.entity;
+
+import com.jahan.starterkit.modules.user.enums.Role;
+import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.Setter;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "app_user")
+@Getter
+@Setter
+public class User {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true, nullable = false)
+    private String username;
+
+    @Column(unique = true, nullable = false)
+    private String email;
+
+    @Column(nullable = false)
+    private String password;
+
+    @Enumerated(EnumType.STRING)
+    private Role role = Role.USER;
+
+    @Column(name = "is_verified")
+    private boolean isVerified = false;
+
+    @Column(name = "verification_token")
+    private String verificationToken;
+
+    @Column(name = "refresh_token", columnDefinition = "TEXT")
+    private String refreshToken;
+
+    @Column(name = "refresh_token_expiry")
+    private LocalDateTime refreshTokenExpiry;
+
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+}package com.jahan.starterkit.modules.user.repository;
+
+import com.jahan.starterkit.modules.user.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Optional;
+
+public interface UserRepository extends JpaRepository<User, Long> {
+
+    Optional<User> findByUsername(String username);
+    Optional<User> findByEmail(String email);
+    Optional<User> findByRefreshToken(String refreshToken);  // ← اضافه شد
+
+    boolean existsByEmail(String email);
+    boolean existsByUsername(String username);
+}package com.jahan.starterkit.modules.user.enums;
+
+public enum Role {
+    ADMIN,
+    USER,
+    MANAGER
+}package com.jahan.starterkit.modules.user.service;
+
+import com.jahan.starterkit.modules.user.dto.UserResponseDto;
+import com.jahan.starterkit.modules.user.entity.User;
+import com.jahan.starterkit.modules.user.repository.UserRepository;
+import com.jahan.starterkit.shared.exception.BusinessException;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class UserService {
+
+    private final UserRepository userRepository;
+
+    public UserService(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    public List<UserResponseDto> getAllUsers() {
+        List<User> users = userRepository.findAll();
+        return users.stream()
+                .map(user -> new UserResponseDto(user.getId(), user.getUsername()))
+                .toList();
+    }
+
+    // ===== متد جدید برای پیدا کردن کاربر با username =====
+    public User findByUsername(String username) {
+        return userRepository.findByUsername(username)
+                .orElseThrow(() -> new BusinessException("User not found"));
+    }
+
+    // ===== متد جدید برای تبدیل User به UserResponseDto =====
+    public UserResponseDto getUserProfile(String username) {
+        User user = findByUsername(username);
+        return new UserResponseDto(user.getId(), user.getUsername());
+    }
+}package com.jahan.starterkit.modules.user.dto;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class UserResponseDto {
+
+    private Long id;
+
+    private String username;
+
+}package com.jahan.starterkit.modules.user.controller;
+
+import com.jahan.starterkit.modules.user.dto.UserResponseDto;
+import com.jahan.starterkit.modules.user.service.UserService;
+import com.jahan.starterkit.shared.dto.ApiResponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/users")  // ← اضافه شد
+public class UserController {
+
+    private final UserService userService;
+
+    public UserController(UserService userService) {
+        this.userService = userService;
+    }
+
+    @GetMapping  // ← مسیر دیگر نیاز به /users ندارد چون در @RequestMapping است
+    public ApiResponse<List<UserResponseDto>> getAllUsers() {
+        return new ApiResponse<>(
+                true,
+                "Users fetched successfully.",
+                userService.getAllUsers()
+        );
+    }
+}package com.jahan.starterkit.modules.email.entity;
+
+import jakarta.persistence.*;
+import lombok.Data;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "email_logs")
+@Data
+public class EmailLog {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "recipient_email", nullable = false)
+    private String recipientEmail;
+
+    @Column(name = "subject")
+    private String subject;
+
+    @Column(name = "body", columnDefinition = "TEXT")
+    private String body;
+
+    @Column(name = "template_name")
+    private String templateName;
+
+    @Column(name = "status")
+    private String status;  // SENT, FAILED
+
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String errorMessage;
+
+    @Column(name = "sent_at")
+    private LocalDateTime sentAt;
+
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+}package com.jahan.starterkit.modules.email.repository;
+
+import com.jahan.starterkit.modules.email.entity.EmailLog;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Repository
+public interface EmailLogRepository extends JpaRepository<EmailLog, Long> {
+
+    // ===== Find Methods =====
+
+    List<EmailLog> findByRecipientEmail(String email);
+
+    List<EmailLog> findByStatus(String status);
+
+    List<EmailLog> findBySentAtBetween(LocalDateTime start, LocalDateTime end);
+
+    // ===== Count Methods =====
+
+    long countByStatus(String status);  // ← اضافه شد
+
+    long countByStatusAndSentAtAfter(String status, LocalDateTime date);
+
+    // ===== Custom Query Methods =====
+
+    @Query("SELECT COUNT(e) FROM EmailLog e WHERE e.status = :status AND e.recipientEmail = :email")
+    long countByStatusAndEmail(@Param("status") String status, @Param("email") String email);
+
+    @Query("SELECT COUNT(e) FROM EmailLog e WHERE e.status = 'FAILED' AND e.createdAt > :since")
+    long countFailedSince(@Param("since") LocalDateTime since);
+}package com.jahan.starterkit.modules.email.service;
+
+import com.jahan.starterkit.modules.email.dto.EmailRequest;
+import com.jahan.starterkit.modules.email.entity.EmailLog;
+import com.jahan.starterkit.modules.email.repository.EmailLogRepository;
+import com.jahan.starterkit.shared.exception.BusinessException;
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.thymeleaf.TemplateEngine;
+import org.thymeleaf.context.Context;
+
+import java.time.LocalDateTime;
+
+@Service
+public class EmailService {
+
+    private static final Logger log = LoggerFactory.getLogger(EmailService.class);
+
+    private final JavaMailSender mailSender;
+    private final TemplateEngine templateEngine;
+    private final EmailLogRepository emailLogRepository;  // ← اضافه شد
+
+    @Value("${spring.mail.username}")
+    private String fromEmail;
+
+    public EmailService(
+            JavaMailSender mailSender,
+            TemplateEngine templateEngine,
+            EmailLogRepository emailLogRepository  // ← اضافه شد
+    ) {
+        this.mailSender = mailSender;
+        this.templateEngine = templateEngine;
+        this.emailLogRepository = emailLogRepository;
+    }
+
+    // ================================================================
+    //  PUBLIC METHODS
+    // ================================================================
+
+    /**
+     * ارسال ایمیل ساده (متن ساده) با ذخیره لاگ
+     */
+    @Transactional
+    public void sendSimpleEmail(EmailRequest request) {
+        EmailLog emailLog = createEmailLog(request);
+        emailLog.setStatus("PENDING");
+
+        try {
+            log.info("Sending simple email to: {}", request.getTo());
+
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(fromEmail);
+            message.setTo(request.getTo());
+            message.setSubject(request.getSubject());
+            message.setText(request.getBody());
+
+            mailSender.send(message);
+
+            log.info("Email sent successfully to: {}", request.getTo());
+
+            // به‌روزرسانی لاگ به موفق
+            emailLog.setStatus("SENT");
+            emailLog.setSentAt(LocalDateTime.now());
+            emailLogRepository.save(emailLog);
+
+        } catch (Exception e) {
+            log.error("Failed to send email to {}: {}", request.getTo(), e.getMessage());
+
+            // به‌روزرسانی لاگ به خطا
+            emailLog.setStatus("FAILED");
+            emailLog.setErrorMessage(e.getMessage());
+            emailLogRepository.save(emailLog);
+
+            throw new BusinessException("Failed to send email: " + e.getMessage());
+        }
+    }
+
+    /**
+     * ارسال ایمیل HTML (با قالب Thymeleaf) با ذخیره لاگ
+     */
+    @Transactional
+    public void sendHtmlEmail(EmailRequest request) {
+        EmailLog emailLog = createEmailLog(request);
+        emailLog.setStatus("PENDING");
+
+        try {
+            log.info("Sending HTML email to: {}", request.getTo());
+
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+
+            helper.setFrom(fromEmail);
+            helper.setTo(request.getTo());
+            helper.setSubject(request.getSubject());
+
+            String htmlContent = buildEmailContent(request.getTemplateName(), request.getBody());
+            helper.setText(htmlContent, true);
+
+            mailSender.send(message);
+
+            log.info("HTML email sent successfully to: {}", request.getTo());
+
+            // به‌روزرسانی لاگ به موفق
+            emailLog.setStatus("SENT");
+            emailLog.setSentAt(LocalDateTime.now());
+            emailLogRepository.save(emailLog);
+
+        } catch (MessagingException e) {
+            log.error("Failed to send HTML email to {}: {}", request.getTo(), e.getMessage());
+
+            // به‌روزرسانی لاگ به خطا
+            emailLog.setStatus("FAILED");
+            emailLog.setErrorMessage(e.getMessage());
+            emailLogRepository.save(emailLog);
+
+            throw new BusinessException("Failed to send HTML email: " + e.getMessage());
+        }
+    }
+
+    // ================================================================
+    //  HELPER METHODS
+    // ================================================================
+
+    public void sendVerificationEmail(String email, String token) {
+        String subject = "Verify Your Account";
+        String verifyUrl = "http://localhost:8080/auth/verify?token=" + token;
+
+        EmailRequest request = new EmailRequest();
+        request.setTo(email);
+        request.setSubject(subject);
+        request.setTemplateName("verification-email");
+        request.setBody("Click the link to verify your account: " + verifyUrl);
+
+        sendHtmlEmail(request);
+    }
+
+    public void sendPasswordResetEmail(String email, String token) {
+        String subject = "Reset Your Password";
+        String resetUrl = "http://localhost:8080/auth/reset-password?token=" + token;
+
+        EmailRequest request = new EmailRequest();
+        request.setTo(email);
+        request.setSubject(subject);
+        request.setTemplateName("reset-password-email");
+        request.setBody("Click the link to reset your password: " + resetUrl);
+
+        sendHtmlEmail(request);
+    }
+
+    // ================================================================
+    //  PRIVATE METHODS
+    // ================================================================
+
+    private EmailLog createEmailLog(EmailRequest request) {
+        EmailLog emailLog = new EmailLog();
+        emailLog.setRecipientEmail(request.getTo());
+        emailLog.setSubject(request.getSubject());
+        emailLog.setBody(request.getBody());
+        emailLog.setTemplateName(request.getTemplateName());
+        emailLog.setCreatedAt(LocalDateTime.now());
+        emailLog.setStatus("PENDING");
+        return emailLogRepository.save(emailLog);  // ذخیره اولیه
+    }
+
+    private String buildEmailContent(String templateName, String content) {
+        try {
+            Context context = new Context();
+            context.setVariable("content", content);
+            context.setVariable("appName", "StarterKit");
+            context.setVariable("year", java.time.Year.now().getValue());
+
+            return templateEngine.process(templateName, context);
+
+        } catch (Exception e) {
+            log.warn("Failed to process template '{}', using plain text", templateName);
+            return content;
+        }
+    }
+    // در EmailService.java اضافه کنید:
+
+    public void sendOtpEmail(String email, String otp) {
+        String subject = "🔐 Your OTP Verification Code";
+        String body = "Your OTP code is: " + otp + "\n\n" +
+                "This code will expire in 10 minutes.\n" +
+                "If you did not request this, please ignore this email.";
+
+        EmailRequest request = new EmailRequest();
+        request.setTo(email);
+        request.setSubject(subject);
+        request.setBody(body);
+
+        sendSimpleEmail(request);
+    }
+}package com.jahan.starterkit.modules.email.dto;
+
+import lombok.Data;
+
+@Data
+public class EmailRequest {
+    private String to;
+    private String subject;
+    private String body;
+    private String templateName;  // برای قالب‌های Thymeleaf
+}package com.jahan.starterkit.modules.email.controller;
+
+import com.jahan.starterkit.modules.email.entity.EmailLog;
+import com.jahan.starterkit.modules.email.repository.EmailLogRepository;
+import com.jahan.starterkit.shared.dto.ApiResponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/email-logs")
+public class EmailLogController {
+
+    private final EmailLogRepository emailLogRepository;
+
+    public EmailLogController(EmailLogRepository emailLogRepository) {
+        this.emailLogRepository = emailLogRepository;
+    }
+
+    /**
+     * دریافت همه لاگ‌های ایمیل
+     */
+    @GetMapping
+    public ApiResponse<List<EmailLog>> getAllLogs() {
+        List<EmailLog> logs = emailLogRepository.findAll();
+        return new ApiResponse<>(true, "Email logs fetched successfully.", logs);
+    }
+
+    /**
+     * دریافت لاگ‌های یک ایمیل خاص
+     */
+    @GetMapping("/email/{email}")
+    public ApiResponse<List<EmailLog>> getLogsByEmail(@PathVariable String email) {
+        List<EmailLog> logs = emailLogRepository.findByRecipientEmail(email);
+        return new ApiResponse<>(true, "Email logs fetched successfully.", logs);
+    }
+
+    /**
+     * دریافت لاگ‌های با وضعیت خاص (SENT, FAILED, PENDING)
+     */
+    @GetMapping("/status/{status}")
+    public ApiResponse<List<EmailLog>> getLogsByStatus(@PathVariable String status) {
+        List<EmailLog> logs = emailLogRepository.findByStatus(status.toUpperCase());
+        return new ApiResponse<>(true, "Email logs fetched successfully.", logs);
+    }
+
+    /**
+     * آمار لاگ‌های ایمیل
+     */
+    @GetMapping("/stats")
+    public ApiResponse<EmailStats> getStats() {
+        long total = emailLogRepository.count();
+        long sent = emailLogRepository.countByStatus("SENT");
+        long failed = emailLogRepository.countByStatus("FAILED");
+        long pending = emailLogRepository.countByStatus("PENDING");
+
+        EmailStats stats = new EmailStats(total, sent, failed, pending);
+        return new ApiResponse<>(true, "Email stats fetched successfully.", stats);
+    }
+
+    /**
+     * آمار لاگ‌های یک ایمیل خاص
+     */
+    @GetMapping("/stats/email/{email}")
+    public ApiResponse<EmailStats> getStatsByEmail(@PathVariable String email) {
+        long total = emailLogRepository.countByStatusAndEmail(null, email);
+        long sent = emailLogRepository.countByStatusAndEmail("SENT", email);
+        long failed = emailLogRepository.countByStatusAndEmail("FAILED", email);
+
+        EmailStats stats = new EmailStats(total, sent, failed, 0);
+        return new ApiResponse<>(true, "Email stats fetched successfully.", stats);
+    }
+
+    /**
+     * تعداد ایمیل‌های ناموفق در ۲۴ ساعت گذشته
+     */
+    @GetMapping("/stats/failed-recent")
+    public ApiResponse<Long> getRecentFailed() {
+        LocalDateTime since = LocalDateTime.now().minusHours(24);
+        long count = emailLogRepository.countFailedSince(since);
+        return new ApiResponse<>(true, "Recent failed emails count fetched successfully.", count);
+    }
+
+    // ===== Inner Class for Stats =====
+
+    public static class EmailStats {
+        private final long total;
+        private final long sent;
+        private final long failed;
+        private final long pending;
+
+        public EmailStats(long total, long sent, long failed, long pending) {
+            this.total = total;
+            this.sent = sent;
+            this.failed = failed;
+            this.pending = pending;
+        }
+
+        public long getTotal() { return total; }
+        public long getSent() { return sent; }
+        public long getFailed() { return failed; }
+        public long getPending() { return pending; }
+    }
+}package com.jahan.starterkit.modules.email.controller;
+
+import com.jahan.starterkit.modules.email.dto.EmailRequest;
+import com.jahan.starterkit.modules.email.service.EmailService;
+import com.jahan.starterkit.shared.dto.ApiResponse;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/email")
+public class EmailController {
+
+    private final EmailService emailService;
+
+    public EmailController(EmailService emailService) {
+        this.emailService = emailService;
+    }
+
+    @PostMapping("/send")
+    public ApiResponse<Void> sendEmail(@RequestBody EmailRequest request) {
+        emailService.sendSimpleEmail(request);
+        return new ApiResponse<>(true, "Email sent successfully.", null);
+    }
+
+    @PostMapping("/send-html")
+    public ApiResponse<Void> sendHtmlEmail(@RequestBody EmailRequest request) {
+        emailService.sendHtmlEmail(request);
+        return new ApiResponse<>(true, "HTML email sent successfully.", null);
+    }
+
+    @PostMapping("/verify")
+    public ApiResponse<Void> sendVerificationEmail(@RequestBody EmailRequest request) {
+        // اینجا باید توکن تولید کنید و به کاربر بفرستید
+        emailService.sendVerificationEmail(request.getTo(), "sample-token-123");
+        return new ApiResponse<>(true, "Verification email sent.", null);
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<Void> sendPasswordResetEmail(@RequestBody EmailRequest request) {
+        emailService.sendPasswordResetEmail(request.getTo(), "reset-token-123");
+        return new ApiResponse<>(true, "Password reset email sent.", null);
+    }
+}package com.jahan.starterkit.modules.audit.entity;
+
+import com.jahan.starterkit.modules.audit.enums.AuditAction;
+import jakarta.persistence.*;
+import lombok.Data;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "audit_log")
+@Data
+public class AuditLog {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "user_id")
+    private Long userId;
+
+    private String username;
+
+    @Enumerated(EnumType.STRING)
+    private AuditAction action;
+
+    @Column(name = "entity_name")
+    private String entityName;
+
+    @Column(name = "entity_id")
+    private Long entityId;
+
+    @Column(columnDefinition = "TEXT")
+    private String description;
+
+    @Column(name = "ip_address")
+    private String ipAddress;
+
+    @Column(name = "http_method")
+    private String httpMethod;
+
+    private String endpoint;
+    private boolean success;
+
+    @Column(name = "request_body", columnDefinition = "TEXT")
+    private String requestBody;
+
+    @Column(name = "response_body", columnDefinition = "TEXT")  // ← Response Body
+    private String responseBody;
+
+    @Column(name = "query_params")
+    private String queryParams;
+
+    @Column(name = "user_agent")
+    private String userAgent;
+
+    private Long duration;
+
+    @Column(name = "response_status")
+    private String responseStatus;
+
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
+}package com.jahan.starterkit.modules.audit.repository;
+
+import com.jahan.starterkit.modules.audit.entity.AuditLog;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
+
+}package com.jahan.starterkit.modules.audit.enums;
+
+public enum AuditAction {
+    LOGIN,
+    LOGOUT,
+    REGISTER,
+    PROFILE_VIEW,
+    CREATE,
+    UPDATE,
+    DELETE,
+    VIEW
+}package com.jahan.starterkit.modules.audit.service;
+
+import com.jahan.starterkit.modules.audit.dto.AuditLogRequest;
+import com.jahan.starterkit.modules.audit.entity.AuditLog;
+import com.jahan.starterkit.modules.audit.repository.AuditLogRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+public class AuditLogService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuditLogService.class);
+
+    private final AuditLogRepository auditLogRepository;
+
+    public AuditLogService(AuditLogRepository auditLogRepository) {
+        this.auditLogRepository = auditLogRepository;
+    }
+
+    @Transactional
+    public void log(AuditLogRequest request) {
+        try {
+            AuditLog auditLog = new AuditLog();
+
+            auditLog.setUserId(request.getUserId());
+            auditLog.setUsername(request.getUsername() != null ? request.getUsername() : "anonymousUser");
+            auditLog.setAction(request.getAction());
+            auditLog.setEntityName(request.getEntityName());
+            auditLog.setEntityId(request.getEntityId());
+            auditLog.setDescription(request.getDescription());
+            auditLog.setIpAddress(request.getIpAddress());
+            auditLog.setHttpMethod(request.getHttpMethod());
+            auditLog.setEndpoint(request.getEndpoint());
+            auditLog.setSuccess(request.isSuccess());
+            auditLog.setCreatedAt(LocalDateTime.now());
+
+            // Request Body
+            auditLog.setRequestBody(request.getRequestData());
+
+            // ★ Response Body ★
+            auditLog.setResponseBody(request.getResponseData());
+
+            auditLog.setQueryParams(request.getQueryParams());
+            auditLog.setUserAgent(request.getUserAgent());
+            auditLog.setDuration(request.getDuration());
+            auditLog.setResponseStatus(request.getResponseStatus());
+
+            auditLogRepository.save(auditLog);
+
+        } catch (Exception e) {
+            log.error("Error saving audit log: {}", e.getMessage());
+        }
+    }
+}package com.jahan.starterkit.modules.audit.dto;
+
+import com.jahan.starterkit.modules.audit.enums.AuditAction;
+import lombok.Data;
+
+@Data
+public class AuditLogRequest {
+    private Long userId;
+    private String username;
+    private AuditAction action;
+    private String entityName;
+    private Long entityId;
+    private String description;
+    private String ipAddress;
+    private String httpMethod;
+    private String endpoint;
+    private boolean success;
+    private String requestData;
+    private String responseData;      // ← Response Body
+    private String queryParams;
+    private String userAgent;
+    private Long duration;
+    private String responseStatus;
+}package com.jahan.starterkit.modules.audit.context;
+
+public class RequestContextHolder {
+    private static final ThreadLocal<RequestContext> context = new ThreadLocal<>();
+
+    public static void setContext(RequestContext requestContext) {
+        context.set(requestContext);
+    }
+
+    public static RequestContext getContext() {
+        return context.get();
+    }
+
+    public static void clear() {
+        context.remove();
+    }
+}package com.jahan.starterkit.modules.audit.context;
+
+import com.jahan.starterkit.modules.audit.enums.AuditAction;
+import lombok.Data;
+import org.springframework.web.util.ContentCachingRequestWrapper;
+
+@Data
+public class RequestContext {
+    private String username;
+    private String ipAddress;
+    private String httpMethod;
+    private String endpoint;
+    private String requestBody;
+    private String responseBody;
+    private String queryParams;
+    private String userAgent;
+    private AuditAction action;
+    private String entityName;
+    private Long entityId;
+    private Long startTime;
+    private boolean success;
+    private String errorMessage;
+    private String responseStatus;
+    private Long duration;
+    private ContentCachingRequestWrapper request;  // ← اضافه شد
+}package com.jahan.starterkit.shared.config;
+
+import com.jahan.starterkit.modules.user.entity.User;
+import com.jahan.starterkit.modules.user.enums.Role;
+import com.jahan.starterkit.modules.user.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@Configuration
+@Profile("!test")
+public class DataInitializer {
+
+    private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
+
+    @Bean
+    CommandLineRunner init(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder) {
+
+        return args -> {
+            log.info("========== DATA INITIALIZER START ==========");
+
+            try {
+                // بررسی اینکه جدول وجود دارد
+                long count = userRepository.count();
+                log.info("Current user count: {}", count);
+
+                // ایجاد کاربر Admin
+                if (!userRepository.findByUsername("admin").isPresent()) {
+                    log.info("Creating admin user...");
+                    User admin = new User();
+                    admin.setUsername("admin");
+                    admin.setEmail("admin@starterkit.com");  // ← اضافه شد
+                    admin.setPassword(passwordEncoder.encode("12345678"));
+                    admin.setRole(Role.ADMIN);
+                    admin.setVerified(true);  // ← اضافه شد
+                    admin.setCreatedAt(java.time.LocalDateTime.now());
+                    userRepository.save(admin);
+                    log.info("Admin user created successfully.");
+                }
+
+                // ایجاد کاربر نمونه
+                if (!userRepository.findByUsername("user").isPresent()) {
+                    log.info("Creating sample user...");
+                    User user = new User();
+                    user.setUsername("user");
+                    user.setEmail("user@starterkit.com");  // ← اضافه شد
+                    user.setPassword(passwordEncoder.encode("123456"));
+                    user.setRole(Role.USER);
+                    user.setVerified(true);  // ← اضافه شد
+                    user.setCreatedAt(java.time.LocalDateTime.now());
+                    userRepository.save(user);
+                    log.info("Sample user created successfully.");
+                }
+
+            } catch (DataAccessException e) {
+                log.error("Database error: Table may not exist yet. {}", e.getMessage());
+                log.info("Please wait for Hibernate to create tables, or run with ddl-auto=create");
+            } catch (Exception e) {
+                log.error("Failed to create initial data: {}", e.getMessage(), e);
+            }
+
+            log.info("========== DATA INITIALIZER END ==========");
+        };
+    }
+}package com.jahan.starterkit.shared.config;
+
+import com.jahan.starterkit.modules.audit.context.RequestContext;
+import com.jahan.starterkit.modules.audit.context.RequestContextHolder;
+import com.jahan.starterkit.modules.audit.dto.AuditLogRequest;
+import com.jahan.starterkit.modules.audit.enums.AuditAction;
+import com.jahan.starterkit.modules.audit.service.AuditLogService;
+import com.jahan.starterkit.shared.wrapper.CachedBodyHttpServletRequest;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.ContentCachingResponseWrapper;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+@Component
+@Order(1)
+public class RequestLoggingFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(RequestLoggingFilter.class);
+
+    @Autowired
+    private AuditLogService auditLogService;
+
+    private static final ThreadLocal<RequestContext> contextHolder = new ThreadLocal<>();
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+
+        // استفاده از Wrapper سفارشی برای Request
+        CachedBodyHttpServletRequest cachedBodyRequest = new CachedBodyHttpServletRequest(request);
+        ContentCachingResponseWrapper responseWrapper = new ContentCachingResponseWrapper(response);
+
+        // ایجاد Context
+        RequestContext context = createContext(cachedBodyRequest);
+        contextHolder.set(context);
+
+        long startTime = System.currentTimeMillis();
+
+        try {
+            // ادامه پردازش با Wrapper
+            filterChain.doFilter(cachedBodyRequest, responseWrapper);
+
+            // ثبت لاگ بعد از پردازش (موفق)
+            long duration = System.currentTimeMillis() - startTime;
+
+            // استخراج Request Body
+            String requestBody = cachedBodyRequest.getBodyAsString();
+            context.setRequestBody(maskSensitiveData(requestBody));
+
+            // ★ استخراج Response Body ★
+            String responseBody = extractResponseBody(responseWrapper);
+            context.setResponseBody(responseBody);
+
+            saveLog(cachedBodyRequest, responseWrapper, context, duration, null);
+
+            // کپی Response Body به پاسخ اصلی (مهم!)
+            responseWrapper.copyBodyToResponse();
+
+        } catch (Exception e) {
+            long duration = System.currentTimeMillis() - startTime;
+
+            String requestBody = cachedBodyRequest.getBodyAsString();
+            context.setRequestBody(maskSensitiveData(requestBody));
+
+            // ★ استخراج Response Body در صورت خطا ★
+            String responseBody = extractResponseBody(responseWrapper);
+            context.setResponseBody(responseBody);
+
+            saveLog(cachedBodyRequest, responseWrapper, context, duration, e);
+            responseWrapper.copyBodyToResponse();
+            throw e;
+        } finally {
+            contextHolder.remove();
+        }
+    }
+
+    /**
+     * ★ استخراج Response Body از ContentCachingResponseWrapper ★
+     */
+    private String extractResponseBody(ContentCachingResponseWrapper wrapper) {
+        if (wrapper == null) {
+            return null;
+        }
+        try {
+            byte[] content = wrapper.getContentAsByteArray();
+            if (content != null && content.length > 0) {
+                String body = new String(content, StandardCharsets.UTF_8);
+                // مخفی کردن اطلاعات حساس در Response (اختیاری)
+                return maskSensitiveData(body);
+            }
+        } catch (Exception e) {
+            log.debug("Could not extract response body: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private RequestContext createContext(HttpServletRequest request) {
+        RequestContext context = new RequestContext();
+        context.setStartTime(System.currentTimeMillis());
+        context.setIpAddress(getClientIp(request));
+        context.setHttpMethod(request.getMethod());
+        context.setEndpoint(request.getRequestURI());
+        context.setQueryParams(request.getQueryString());
+        context.setUserAgent(request.getHeader("User-Agent"));
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equals(authentication.getName())) {
+            context.setUsername(authentication.getName());
+        } else {
+            context.setUsername("anonymousUser");
+        }
+
+        context.setAction(determineAction(request));
+        return context;
+    }
+
+    private void saveLog(HttpServletRequest request, HttpServletResponse response,
+                         RequestContext context, long duration, Exception error) {
+        try {
+            boolean success = error == null && response.getStatus() < 400;
+            String responseStatus = String.valueOf(response.getStatus());
+
+            AuditLogRequest auditRequest = new AuditLogRequest();
+            auditRequest.setUsername(context.getUsername());
+            auditRequest.setIpAddress(context.getIpAddress());
+            auditRequest.setHttpMethod(context.getHttpMethod());
+            auditRequest.setEndpoint(context.getEndpoint());
+            auditRequest.setAction(context.getAction());
+            auditRequest.setDescription(buildDescription(context, success, error));
+            auditRequest.setSuccess(success);
+            auditRequest.setRequestData(context.getRequestBody());
+            auditRequest.setResponseData(context.getResponseBody());  // ★ Response Body ذخیره می‌شود ★
+            auditRequest.setResponseStatus(responseStatus);
+            auditRequest.setDuration(duration);
+            auditRequest.setQueryParams(context.getQueryParams());
+            auditRequest.setUserAgent(context.getUserAgent());
+
+            auditLogService.log(auditRequest);
+
+            log.info("📝 Request: {} {} - Status: {} - Duration: {}ms - Success: {}",
+                    context.getHttpMethod(), context.getEndpoint(), responseStatus, duration, success);
+
+        } catch (Exception e) {
+            log.error("Error saving audit log: {}", e.getMessage());
+        }
+    }
+
+    private String getClientIp(HttpServletRequest request) {
+        String ip = request.getHeader("X-Forwarded-For");
+        if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
+            ip = request.getHeader("Proxy-Client-IP");
+        }
+        if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
+            ip = request.getHeader("WL-Proxy-Client-IP");
+        }
+        if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
+            ip = request.getHeader("HTTP_CLIENT_IP");
+        }
+        if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
+            ip = request.getHeader("HTTP_X_FORWARDED_FOR");
+        }
+        if (ip == null || ip.isBlank() || "unknown".equalsIgnoreCase(ip)) {
+            ip = request.getRemoteAddr();
+        }
+        if (ip != null && (ip.equals("0:0:0:0:0:0:0:1") || ip.equals("::1"))) {
+            ip = "127.0.0.1";
+        }
+        if (ip != null && ip.contains(",")) {
+            ip = ip.split(",")[0].trim();
+        }
+        return ip != null ? ip : "unknown";
+    }
+
+    private String maskSensitiveData(String body) {
+        if (body == null) {
+            return null;
+        }
+        return body.replaceAll("\"password\"\\s*:\\s*\"[^\"]*\"", "\"password\":\"***HIDDEN***\"")
+                .replaceAll("\"passwordConfirmation\"\\s*:\\s*\"[^\"]*\"", "\"passwordConfirmation\":\"***HIDDEN***\"");
+    }
+
+    private AuditAction determineAction(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        String method = request.getMethod();
+
+        if (path.contains("/auth/login")) {
+            return AuditAction.LOGIN;
+        }
+        if (path.contains("/auth/register")) {
+            return AuditAction.REGISTER;
+        }
+        if (path.contains("/auth/logout")) {
+            return AuditAction.LOGOUT;
+        }
+        if (path.contains("/auth/me")) {
+            return AuditAction.PROFILE_VIEW;
+        }
+        if (method.equals("POST") && path.contains("/api/")) {
+            return AuditAction.CREATE;
+        }
+        if (method.equals("PUT") || method.equals("PATCH")) {
+            return AuditAction.UPDATE;
+        }
+        if (method.equals("DELETE")) {
+            return AuditAction.DELETE;
+        }
+        return AuditAction.VIEW;
+    }
+
+    private String buildDescription(RequestContext context, boolean success, Exception error) {
+        StringBuilder desc = new StringBuilder();
+        desc.append(context.getHttpMethod()).append(" ").append(context.getEndpoint());
+
+        if (context.getUsername() != null && !"anonymousUser".equals(context.getUsername())) {
+            desc.append(" by ").append(context.getUsername());
+        }
+
+        if (success) {
+            desc.append(" - Success");
+        } else {
+            desc.append(" - Failed");
+            if (error != null) {
+                desc.append(": ").append(error.getMessage());
+            }
+        }
+        return desc.toString();
+    }
+}package com.jahan.starterkit.shared.dto;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.time.LocalDateTime;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class ApiResponse<T> {
+
+    private boolean success;
+
+    private String message;
+
+    private T data;
+
+    private LocalDateTime timestamp;
+
+    // ===== Success =====
+
+    public ApiResponse(
+            boolean success,
+            String message,
+            T data
+    ) {
+        this.success = success;
+        this.message = message;
+        this.data = data;
+        this.timestamp = LocalDateTime.now();
+    }
+
+    // ===== Message Only =====
+
+    public ApiResponse(
+            boolean success,
+            String message
+    ) {
+        this.success = success;
+        this.message = message;
+        this.timestamp = LocalDateTime.now();
+    }
+
+}package com.jahan.starterkit.shared.dto;
+
+import lombok.Builder;
+import lombok.Getter;
+
+import java.time.LocalDateTime;
+
+@Getter
+@Builder
+public class ErrorResponse {
+
+    private LocalDateTime timestamp;
+
+    private int status;
+
+    private String error;
+
+    private String message;
+
+    private String path;
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class UnauthorizedException extends ApiException {
+
+    public UnauthorizedException(String message) {
+        super(message, HttpStatus.UNAUTHORIZED);
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class BadRequestException extends ApiException {
+
+    public BadRequestException(String message) {
+        super(message, HttpStatus.BAD_REQUEST);
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class ForbiddenException extends ApiException {
+
+    public ForbiddenException(String message) {
+        super(message, HttpStatus.FORBIDDEN);
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public abstract class ApiException extends RuntimeException {
+
+    private final HttpStatus status;
+
+    protected ApiException(String message, HttpStatus status) {
+        super(message);
+        this.status = status;
+    }
+
+    public HttpStatus getStatus() {
+        return status;
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class BusinessException extends ApiException {
+
+    public BusinessException(String message) {
+        super(message, HttpStatus.UNPROCESSABLE_ENTITY);
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class ConflictException extends ApiException {
+
+    public ConflictException(String message) {
+        super(message, HttpStatus.CONFLICT);
+    }
+}package com.jahan.starterkit.shared.exception;
+
+import com.jahan.starterkit.shared.dto.ErrorResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.time.LocalDateTime;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ErrorResponse> handleApiException(
+            ApiException ex,
+            HttpServletRequest request
+    ) {
+
+        ErrorResponse response = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(ex.getStatus().value())
+                .error(ex.getStatus().getReasonPhrase())
+                .message(ex.getMessage())
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity
+                .status(ex.getStatus())
+                .body(response);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> validation(
+            MethodArgumentNotValidException ex,
+            HttpServletRequest request
+    ) {
+
+        String message = ex.getBindingResult()
+                .getFieldErrors()
+                .stream()
+                .findFirst()
+                .map(e -> e.getField() + " : " + e.getDefaultMessage())
+                .orElse("Validation failed");
+
+        ErrorResponse response = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(400)
+                .error("Bad Request")
+                .message(message)
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.badRequest().body(response);
+    }
+
+    @ExceptionHandler(BadCredentialsException.class)
+    public ResponseEntity<ErrorResponse> badCredentials(
+            BadCredentialsException ex,
+            HttpServletRequest request
+    ) {
+
+        ErrorResponse response = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(401)
+                .error("Unauthorized")
+                .message("Invalid username or password")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.status(401).body(response);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> exception(
+            Exception ex,
+            HttpServletRequest request
+    ) {
+
+        ErrorResponse response = ErrorResponse.builder()
+                .timestamp(LocalDateTime.now())
+                .status(500)
+                .error("Internal Server Error")
+                .message("Unexpected error occurred.")
+                .path(request.getRequestURI())
+                .build();
+
+        return ResponseEntity.internalServerError().body(response);
+    }
+
+}package com.jahan.starterkit.shared.exception;
+
+import org.springframework.http.HttpStatus;
+
+public class ResourceNotFoundException extends ApiException {
+
+    public ResourceNotFoundException(String message) {
+        super(message, HttpStatus.NOT_FOUND);
+    }
+}package com.jahan.starterkit.shared.wrapper;
+
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
+
+    private byte[] cachedBody;
+
+    public CachedBodyHttpServletRequest(HttpServletRequest request) throws IOException {
+        super(request);
+        InputStream requestInputStream = request.getInputStream();
+        this.cachedBody = requestInputStream.readAllBytes();
+    }
+
+    @Override
+    public ServletInputStream getInputStream() throws IOException {
+        return new CachedBodyServletInputStream(this.cachedBody);
+    }
+
+    public byte[] getCachedBody() {
+        return cachedBody;
+    }
+
+    public String getBodyAsString() {
+        if (cachedBody == null || cachedBody.length == 0) {
+            return null;
+        }
+        return new String(cachedBody, StandardCharsets.UTF_8);
+    }
+
+    private static class CachedBodyServletInputStream extends ServletInputStream {
+
+        private final InputStream cachedBodyInputStream;
+
+        public CachedBodyServletInputStream(byte[] cachedBody) {
+            this.cachedBodyInputStream = new ByteArrayInputStream(cachedBody);
+        }
+
+        @Override
+        public boolean isFinished() {
+            try {
+                return cachedBodyInputStream.available() == 0;
+            } catch (IOException e) {
+                return true;
+            }
+        }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int read() throws IOException {
+            return cachedBodyInputStream.read();
+        }
+    }
+}package com.jahan.starterkit;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest
+class StarterkitApplicationTests {
+
+	@Test
+	void contextLoads() {
+	}
+
+}

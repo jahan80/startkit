@@ -1,8 +1,10 @@
 package com.jahan.starterkit.shared.exception;
 
-public class BusinessException extends RuntimeException {
-    public BusinessException(String message) {
-        super(message);
+import org.springframework.http.HttpStatus;
 
+public class BusinessException extends ApiException {
+
+    public BusinessException(String message) {
+        super(message, HttpStatus.UNPROCESSABLE_ENTITY);
     }
 }
