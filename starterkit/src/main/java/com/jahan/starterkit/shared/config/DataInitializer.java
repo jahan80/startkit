@@ -51,7 +51,7 @@ public class DataInitializer {
                     User user = new User();
                     user.setUsername("user");
                     user.setEmail("user@starterkit.com");  // ← اضافه شد
-                    user.setPassword(passwordEncoder.encode("123456"));
+                    user.setPassword(passwordEncoder.encode("12345678"));
                     user.setRole(Role.USER);
                     user.setVerified(true);  // ← اضافه شد
                     user.setCreatedAt(java.time.LocalDateTime.now());

@@ -2,6 +2,7 @@ package com.jahan.starterkit.config;
 
 import com.jahan.starterkit.modules.auth.jwt.JwtAuthenticationFilter;
 import com.jahan.starterkit.modules.auth.security.CustomUserDetailsService;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -109,19 +110,28 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
 
+                // ★ تنظیم Authentication Entry Point برای برگرداندن 401 به جای 403 ★
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setContentType("application/json");
+                            response.getWriter().write("{\"error\":\"Unauthorized\",\"message\":\"" + authException.getMessage() + "\"}");
+                        })
+                )
+
                 // تنظیم دسترسی‌ها
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/auth/login",
                                 "/auth/register",
-                                "/auth/refresh",        // ← اضافه شد
-                                "/auth/logout",         // ← اضافه شد
-                                "/auth/verify",         // ← اضافه شد
-                                "/auth/resend-verification", // ← اضافه شد
-                                "/auth/forgot-password", // ← اضافه شد
-                                "/auth/reset-password", // ← اضافه شد
-                                "/auth/request-otp",        // ← اضافه شد
-                                "/auth/verify-otp",         // ← اضافه شد
+                                "/auth/refresh",
+                                "/auth/logout",
+                                "/auth/verify",
+                                "/auth/resend-verification",
+                                "/auth/forgot-password",
+                                "/auth/reset-password",
+                                "/auth/request-otp",
+                                "/auth/verify-otp",
                                 "/swagger-ui/**",
                                 "/api/email/**",
                                 "/v3/api-docs/**",

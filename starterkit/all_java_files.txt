@@ -1,3 +1,4 @@
+===== src/main/java/com/jahan/starterkit/StarterkitApplication.java =====
 package com.jahan.starterkit;
 
 
@@ -12,10 +13,12 @@ public class StarterkitApplication {
     }
 
 }
+===== src/main/java/com/jahan/starterkit/config/SecurityConfig.java =====
 package com.jahan.starterkit.config;
 
 import com.jahan.starterkit.modules.auth.jwt.JwtAuthenticationFilter;
 import com.jahan.starterkit.modules.auth.security.CustomUserDetailsService;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -123,20 +126,28 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
 
+                // ★ تنظیم Authentication Entry Point برای برگرداندن 401 به جای 403 ★
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint((request, response, authException) -> {
+                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            response.setContentType("application/json");
+                            response.getWriter().write("{\"error\":\"Unauthorized\",\"message\":\"" + authException.getMessage() + "\"}");
+                        })
+                )
+
                 // تنظیم دسترسی‌ها
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/auth/login",
                                 "/auth/register",
-                                "/auth/refresh",        // ← اضافه شد
-                                "/auth/logout",         // ← اضافه شد
-                                "/auth/verify",         // ← اضافه شد
-                                "/auth/resend-verification", // ← اضافه شد
-                                "/auth/forgot-password", // ← اضافه شد
-                                "/auth/reset-password", // ← اضافه شد
-                                "/auth/request-otp",        // ← اضافه شد
-                                "/auth/verify-otp",         // ← اضافه شد
-                                "/h2-console/**",
+                                "/auth/refresh",
+                                "/auth/logout",
+                                "/auth/verify",
+                                "/auth/resend-verification",
+                                "/auth/forgot-password",
+                                "/auth/reset-password",
+                                "/auth/request-otp",
+                                "/auth/verify-otp",
                                 "/swagger-ui/**",
                                 "/api/email/**",
                                 "/v3/api-docs/**",
@@ -154,7 +165,8 @@ public class SecurityConfig {
 
         return http.build();
     }
-}package com.jahan.starterkit.modules.auth.entity;
+}===== src/main/java/com/jahan/starterkit/modules/auth/entity/VerificationToken.java =====
+package com.jahan.starterkit.modules.auth.entity;
 
 import jakarta.persistence.*;
 import lombok.Data;
@@ -240,7 +252,8 @@ public class VerificationToken {
     public boolean isLinkValid() {
         return !used && !isExpired();
     }
-}package com.jahan.starterkit.modules.auth.repository;
+}===== src/main/java/com/jahan/starterkit/modules/auth/repository/VerificationTokenRepository.java =====
+package com.jahan.starterkit.modules.auth.repository;
 
 import com.jahan.starterkit.modules.auth.entity.VerificationToken;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -253,7 +266,8 @@ public interface VerificationTokenRepository extends JpaRepository<VerificationT
     Optional<VerificationToken> findByToken(String token);
     Optional<VerificationToken> findByUsername(String username);
     void deleteByUsername(String username);
-}package com.jahan.starterkit.modules.auth;
+}===== src/main/java/com/jahan/starterkit/modules/auth/AuthController.java =====
+package com.jahan.starterkit.modules.auth;
 
 import com.jahan.starterkit.modules.auth.dto.LoginRequest;
 import com.jahan.starterkit.modules.auth.dto.LoginResponse;
@@ -370,7 +384,8 @@ public class AuthController {
     ) {
         return authService.verifyWithOtp(username, otpCode);
     }
-}package com.jahan.starterkit.modules.auth.jwt;
+}===== src/main/java/com/jahan/starterkit/modules/auth/jwt/JwtService.java =====
+package com.jahan.starterkit.modules.auth.jwt;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -415,16 +430,33 @@ public class JwtService {
     }
 
     public String extractUsername(String token) {
-        return extractAllClaims(token).getSubject();
+        try {
+            return extractAllClaims(token).getSubject();
+        } catch (Exception e) {
+            log.warn("Failed to extract username from token: {}", e.getMessage());
+            return null;
+        }
     }
 
     public Date extractExpiration(String token) {
-        return extractAllClaims(token).getExpiration();
+        try {
+            return extractAllClaims(token).getExpiration();
+        } catch (Exception e) {
+            log.warn("Failed to extract expiration from token: {}", e.getMessage());
+            return null;
+        }
     }
 
     public boolean isTokenValid(String token, UserDetails userDetails) {
-        return extractUsername(token).equals(userDetails.getUsername())
-                && !isTokenExpired(token);
+        try {
+            String username = extractUsername(token);
+            return username != null
+                    && username.equals(userDetails.getUsername())
+                    && !isTokenExpired(token);
+        } catch (Exception e) {
+            log.warn("Token validation failed: {}", e.getMessage());
+            return false;
+        }
     }
 
     // ===== Public Methods - Refresh Token =====
@@ -453,7 +485,13 @@ public class JwtService {
     // ===== Private Methods =====
 
     private boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(new Date());
+        try {
+            Date expiration = extractExpiration(token);
+            return expiration != null && expiration.before(new Date());
+        } catch (Exception e) {
+            log.warn("Failed to check token expiration: {}", e.getMessage());
+            return true;
+        }
     }
 
     private Claims extractAllClaims(String token) {
@@ -469,7 +507,8 @@ public class JwtService {
                 Decoders.BASE64.decode(secret)
         );
     }
-}package com.jahan.starterkit.modules.auth.jwt;
+}===== src/main/java/com/jahan/starterkit/modules/auth/jwt/JwtAuthenticationFilter.java =====
+package com.jahan.starterkit.modules.auth.jwt;
 
 import com.jahan.starterkit.modules.auth.security.CustomUserDetailsService;
 import jakarta.servlet.FilterChain;
@@ -558,7 +597,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         filterChain.doFilter(request, response);
     }
-}package com.jahan.starterkit.modules.auth.service;
+}===== src/main/java/com/jahan/starterkit/modules/auth/service/AuthService.java =====
+package com.jahan.starterkit.modules.auth.service;
 
 import com.jahan.starterkit.modules.auth.dto.LoginRequest;
 import com.jahan.starterkit.modules.auth.dto.LoginResponse;
@@ -912,7 +952,8 @@ public class AuthService {
         }
         return userService.findByUsername(authentication.getName());
     }
-}package com.jahan.starterkit.modules.auth.service;
+}===== src/main/java/com/jahan/starterkit/modules/auth/service/AuthTokenService.java =====
+package com.jahan.starterkit.modules.auth.service;
 
 import com.jahan.starterkit.modules.auth.jwt.JwtService;
 import com.jahan.starterkit.modules.user.entity.User;
@@ -970,7 +1011,8 @@ public class AuthTokenService {
         user.setRefreshToken(null);
         user.setRefreshTokenExpiry(null);
     }
-}package com.jahan.starterkit.modules.auth.service;
+}===== src/main/java/com/jahan/starterkit/modules/auth/service/AuthEmailService.java =====
+package com.jahan.starterkit.modules.auth.service;
 
 import com.jahan.starterkit.modules.auth.entity.VerificationToken;
 import com.jahan.starterkit.modules.auth.repository.VerificationTokenRepository;
@@ -1122,7 +1164,8 @@ public class AuthEmailService {
         return verificationTokenRepository.findByUsername(username)
                 .orElseThrow(() -> new ResourceNotFoundException("No token found for this user"));
     }
-}package com.jahan.starterkit.modules.auth.service;
+}===== src/main/java/com/jahan/starterkit/modules/auth/service/AuthUserService.java =====
+package com.jahan.starterkit.modules.auth.service;
 
 import com.jahan.starterkit.modules.user.entity.User;
 import com.jahan.starterkit.modules.user.repository.UserRepository;
@@ -1217,7 +1260,8 @@ public class AuthUserService {
     public boolean existsByEmail(String email) {
         return userRepository.existsByEmail(email);
     }
-}package com.jahan.starterkit.modules.auth.service;
+}===== src/main/java/com/jahan/starterkit/modules/auth/service/AuthValidationService.java =====
+package com.jahan.starterkit.modules.auth.service;
 
 import com.jahan.starterkit.modules.auth.dto.LoginRequest;
 import com.jahan.starterkit.modules.auth.dto.RegisterRequest;
@@ -1343,7 +1387,8 @@ public class AuthValidationService {
             throw new BadRequestException("Invalid email format");
         }
     }
-}package com.jahan.starterkit.modules.auth.security;
+}===== src/main/java/com/jahan/starterkit/modules/auth/security/CustomUserDetails.java =====
+package com.jahan.starterkit.modules.auth.security;
 
 import com.jahan.starterkit.modules.user.entity.User;
 import org.springframework.security.core.GrantedAuthority;
@@ -1402,7 +1447,8 @@ public class CustomUserDetails implements UserDetails {
     public User getUser() {
         return user;
     }
-}package com.jahan.starterkit.modules.auth.security;
+}===== src/main/java/com/jahan/starterkit/modules/auth/security/CustomUserDetailsService.java =====
+package com.jahan.starterkit.modules.auth.security;
 import com.jahan.starterkit.modules.user.repository.UserRepository;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -1423,6 +1469,7 @@ public class CustomUserDetailsService implements UserDetailsService {
                 .orElseThrow(() -> new UsernameNotFoundException("User not found"));
     }
 }
+===== src/main/java/com/jahan/starterkit/modules/auth/dto/RegisterResponse.java =====
 package com.jahan.starterkit.modules.auth.dto;
 
 import lombok.Getter;
@@ -1433,6 +1480,7 @@ import lombok.Setter;
 public class RegisterResponse {
     private String username;
 }
+===== src/main/java/com/jahan/starterkit/modules/auth/dto/RegisterRequest.java =====
 package com.jahan.starterkit.modules.auth.dto;
 
 import jakarta.validation.constraints.Email;
@@ -1461,7 +1509,8 @@ public class RegisterRequest {
 
     // ===== جدید: روش تایید (LINK یا OTP) =====
     private String verificationMethod = "LINK";  // ← این خط باید باشد
-}package com.jahan.starterkit.modules.auth.dto;
+}===== src/main/java/com/jahan/starterkit/modules/auth/dto/LoginRequest.java =====
+package com.jahan.starterkit.modules.auth.dto;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -1473,6 +1522,7 @@ public class LoginRequest {
     private String password;
 
 }
+===== src/main/java/com/jahan/starterkit/modules/auth/dto/LoginResponse.java =====
 package com.jahan.starterkit.modules.auth.dto;
 
 import lombok.Getter;
@@ -1484,7 +1534,8 @@ public class LoginResponse {
     private String username;
     private String token;
     private String refreshToken;  // ← اضافه شد
-}package com.jahan.starterkit.modules.user.entity;
+}===== src/main/java/com/jahan/starterkit/modules/user/entity/User.java =====
+package com.jahan.starterkit.modules.user.entity;
 
 import com.jahan.starterkit.modules.user.enums.Role;
 import jakarta.persistence.*;
@@ -1516,9 +1567,6 @@ public class User {
     @Column(name = "is_verified")
     private boolean isVerified = false;
 
-    @Column(name = "verification_token")
-    private String verificationToken;
-
     @Column(name = "refresh_token", columnDefinition = "TEXT")
     private String refreshToken;
 
@@ -1527,7 +1575,8 @@ public class User {
 
     @Column(name = "created_at")
     private LocalDateTime createdAt;
-}package com.jahan.starterkit.modules.user.repository;
+}===== src/main/java/com/jahan/starterkit/modules/user/repository/UserRepository.java =====
+package com.jahan.starterkit.modules.user.repository;
 
 import com.jahan.starterkit.modules.user.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -1542,13 +1591,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByEmail(String email);
     boolean existsByUsername(String username);
-}package com.jahan.starterkit.modules.user.enums;
+}===== src/main/java/com/jahan/starterkit/modules/user/enums/Role.java =====
+package com.jahan.starterkit.modules.user.enums;
 
 public enum Role {
     ADMIN,
     USER,
     MANAGER
-}package com.jahan.starterkit.modules.user.service;
+}===== src/main/java/com/jahan/starterkit/modules/user/service/UserService.java =====
+package com.jahan.starterkit.modules.user.service;
 
 import com.jahan.starterkit.modules.user.dto.UserResponseDto;
 import com.jahan.starterkit.modules.user.entity.User;
@@ -1585,7 +1636,8 @@ public class UserService {
         User user = findByUsername(username);
         return new UserResponseDto(user.getId(), user.getUsername());
     }
-}package com.jahan.starterkit.modules.user.dto;
+}===== src/main/java/com/jahan/starterkit/modules/user/dto/UserResponseDto.java =====
+package com.jahan.starterkit.modules.user.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -1602,7 +1654,8 @@ public class UserResponseDto {
 
     private String username;
 
-}package com.jahan.starterkit.modules.user.controller;
+}===== src/main/java/com/jahan/starterkit/modules/user/controller/UserController.java =====
+package com.jahan.starterkit.modules.user.controller;
 
 import com.jahan.starterkit.modules.user.dto.UserResponseDto;
 import com.jahan.starterkit.modules.user.service.UserService;
@@ -1631,7 +1684,8 @@ public class UserController {
                 userService.getAllUsers()
         );
     }
-}package com.jahan.starterkit.modules.email.entity;
+}===== src/main/java/com/jahan/starterkit/modules/email/entity/EmailLog.java =====
+package com.jahan.starterkit.modules.email.entity;
 
 import jakarta.persistence.*;
 import lombok.Data;
@@ -1668,7 +1722,8 @@ public class EmailLog {
 
     @Column(name = "created_at")
     private LocalDateTime createdAt;
-}package com.jahan.starterkit.modules.email.repository;
+}===== src/main/java/com/jahan/starterkit/modules/email/repository/EmailLogRepository.java =====
+package com.jahan.starterkit.modules.email.repository;
 
 import com.jahan.starterkit.modules.email.entity.EmailLog;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -1703,7 +1758,8 @@ public interface EmailLogRepository extends JpaRepository<EmailLog, Long> {
 
     @Query("SELECT COUNT(e) FROM EmailLog e WHERE e.status = 'FAILED' AND e.createdAt > :since")
     long countFailedSince(@Param("since") LocalDateTime since);
-}package com.jahan.starterkit.modules.email.service;
+}===== src/main/java/com/jahan/starterkit/modules/email/service/EmailService.java =====
+package com.jahan.starterkit.modules.email.service;
 
 import com.jahan.starterkit.modules.email.dto.EmailRequest;
 import com.jahan.starterkit.modules.email.entity.EmailLog;
@@ -1904,7 +1960,8 @@ public class EmailService {
 
         sendSimpleEmail(request);
     }
-}package com.jahan.starterkit.modules.email.dto;
+}===== src/main/java/com/jahan/starterkit/modules/email/dto/EmailRequest.java =====
+package com.jahan.starterkit.modules.email.dto;
 
 import lombok.Data;
 
@@ -1914,7 +1971,8 @@ public class EmailRequest {
     private String subject;
     private String body;
     private String templateName;  // برای قالب‌های Thymeleaf
-}package com.jahan.starterkit.modules.email.controller;
+}===== src/main/java/com/jahan/starterkit/modules/email/controller/EmailLogController.java =====
+package com.jahan.starterkit.modules.email.controller;
 
 import com.jahan.starterkit.modules.email.entity.EmailLog;
 import com.jahan.starterkit.modules.email.repository.EmailLogRepository;
@@ -2021,7 +2079,8 @@ public class EmailLogController {
         public long getFailed() { return failed; }
         public long getPending() { return pending; }
     }
-}package com.jahan.starterkit.modules.email.controller;
+}===== src/main/java/com/jahan/starterkit/modules/email/controller/EmailController.java =====
+package com.jahan.starterkit.modules.email.controller;
 
 import com.jahan.starterkit.modules.email.dto.EmailRequest;
 import com.jahan.starterkit.modules.email.service.EmailService;
@@ -2065,7 +2124,8 @@ public class EmailController {
         emailService.sendPasswordResetEmail(request.getTo(), "reset-token-123");
         return new ApiResponse<>(true, "Password reset email sent.", null);
     }
-}package com.jahan.starterkit.modules.audit.entity;
+}===== src/main/java/com/jahan/starterkit/modules/audit/entity/AuditLog.java =====
+package com.jahan.starterkit.modules.audit.entity;
 
 import com.jahan.starterkit.modules.audit.enums.AuditAction;
 import jakarta.persistence.*;
@@ -2125,7 +2185,8 @@ public class AuditLog {
 
     @Column(name = "created_at")
     private LocalDateTime createdAt;
-}package com.jahan.starterkit.modules.audit.repository;
+}===== src/main/java/com/jahan/starterkit/modules/audit/repository/AuditLogRepository.java =====
+package com.jahan.starterkit.modules.audit.repository;
 
 import com.jahan.starterkit.modules.audit.entity.AuditLog;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -2134,7 +2195,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
 
-}package com.jahan.starterkit.modules.audit.enums;
+}===== src/main/java/com/jahan/starterkit/modules/audit/enums/AuditAction.java =====
+package com.jahan.starterkit.modules.audit.enums;
 
 public enum AuditAction {
     LOGIN,
@@ -2145,7 +2207,8 @@ public enum AuditAction {
     UPDATE,
     DELETE,
     VIEW
-}package com.jahan.starterkit.modules.audit.service;
+}===== src/main/java/com/jahan/starterkit/modules/audit/service/AuditLogService.java =====
+package com.jahan.starterkit.modules.audit.service;
 
 import com.jahan.starterkit.modules.audit.dto.AuditLogRequest;
 import com.jahan.starterkit.modules.audit.entity.AuditLog;
@@ -2202,7 +2265,8 @@ public class AuditLogService {
             log.error("Error saving audit log: {}", e.getMessage());
         }
     }
-}package com.jahan.starterkit.modules.audit.dto;
+}===== src/main/java/com/jahan/starterkit/modules/audit/dto/AuditLogRequest.java =====
+package com.jahan.starterkit.modules.audit.dto;
 
 import com.jahan.starterkit.modules.audit.enums.AuditAction;
 import lombok.Data;
@@ -2225,7 +2289,8 @@ public class AuditLogRequest {
     private String userAgent;
     private Long duration;
     private String responseStatus;
-}package com.jahan.starterkit.modules.audit.context;
+}===== src/main/java/com/jahan/starterkit/modules/audit/context/RequestContextHolder.java =====
+package com.jahan.starterkit.modules.audit.context;
 
 public class RequestContextHolder {
     private static final ThreadLocal<RequestContext> context = new ThreadLocal<>();
@@ -2241,7 +2306,8 @@ public class RequestContextHolder {
     public static void clear() {
         context.remove();
     }
-}package com.jahan.starterkit.modules.audit.context;
+}===== src/main/java/com/jahan/starterkit/modules/audit/context/RequestContext.java =====
+package com.jahan.starterkit.modules.audit.context;
 
 import com.jahan.starterkit.modules.audit.enums.AuditAction;
 import lombok.Data;
@@ -2266,7 +2332,8 @@ public class RequestContext {
     private String responseStatus;
     private Long duration;
     private ContentCachingRequestWrapper request;  // ← اضافه شد
-}package com.jahan.starterkit.shared.config;
+}===== src/main/java/com/jahan/starterkit/shared/config/DataInitializer.java =====
+package com.jahan.starterkit.shared.config;
 
 import com.jahan.starterkit.modules.user.entity.User;
 import com.jahan.starterkit.modules.user.enums.Role;
@@ -2319,7 +2386,7 @@ public class DataInitializer {
                     User user = new User();
                     user.setUsername("user");
                     user.setEmail("user@starterkit.com");  // ← اضافه شد
-                    user.setPassword(passwordEncoder.encode("123456"));
+                    user.setPassword(passwordEncoder.encode("12345678"));
                     user.setRole(Role.USER);
                     user.setVerified(true);  // ← اضافه شد
                     user.setCreatedAt(java.time.LocalDateTime.now());
@@ -2337,7 +2404,8 @@ public class DataInitializer {
             log.info("========== DATA INITIALIZER END ==========");
         };
     }
-}package com.jahan.starterkit.shared.config;
+}===== src/main/java/com/jahan/starterkit/shared/config/RequestLoggingFilter.java =====
+package com.jahan.starterkit.shared.config;
 
 import com.jahan.starterkit.modules.audit.context.RequestContext;
 import com.jahan.starterkit.modules.audit.context.RequestContextHolder;
@@ -2577,7 +2645,8 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
         }
         return desc.toString();
     }
-}package com.jahan.starterkit.shared.dto;
+}===== src/main/java/com/jahan/starterkit/shared/dto/ApiResponse.java =====
+package com.jahan.starterkit.shared.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -2624,7 +2693,8 @@ public class ApiResponse<T> {
         this.timestamp = LocalDateTime.now();
     }
 
-}package com.jahan.starterkit.shared.dto;
+}===== src/main/java/com/jahan/starterkit/shared/dto/ErrorResponse.java =====
+package com.jahan.starterkit.shared.dto;
 
 import lombok.Builder;
 import lombok.Getter;
@@ -2644,7 +2714,8 @@ public class ErrorResponse {
     private String message;
 
     private String path;
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/UnauthorizedException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2653,7 +2724,8 @@ public class UnauthorizedException extends ApiException {
     public UnauthorizedException(String message) {
         super(message, HttpStatus.UNAUTHORIZED);
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/BadRequestException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2662,7 +2734,8 @@ public class BadRequestException extends ApiException {
     public BadRequestException(String message) {
         super(message, HttpStatus.BAD_REQUEST);
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/ForbiddenException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2671,7 +2744,8 @@ public class ForbiddenException extends ApiException {
     public ForbiddenException(String message) {
         super(message, HttpStatus.FORBIDDEN);
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/ApiException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2687,7 +2761,8 @@ public abstract class ApiException extends RuntimeException {
     public HttpStatus getStatus() {
         return status;
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/BusinessException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2696,7 +2771,8 @@ public class BusinessException extends ApiException {
     public BusinessException(String message) {
         super(message, HttpStatus.UNPROCESSABLE_ENTITY);
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/ConflictException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2705,7 +2781,8 @@ public class ConflictException extends ApiException {
     public ConflictException(String message) {
         super(message, HttpStatus.CONFLICT);
     }
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/GlobalExceptionHandler.java =====
+package com.jahan.starterkit.shared.exception;
 
 import com.jahan.starterkit.shared.dto.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
@@ -2797,7 +2874,8 @@ public class GlobalExceptionHandler {
         return ResponseEntity.internalServerError().body(response);
     }
 
-}package com.jahan.starterkit.shared.exception;
+}===== src/main/java/com/jahan/starterkit/shared/exception/ResourceNotFoundException.java =====
+package com.jahan.starterkit.shared.exception;
 
 import org.springframework.http.HttpStatus;
 
@@ -2806,7 +2884,8 @@ public class ResourceNotFoundException extends ApiException {
     public ResourceNotFoundException(String message) {
         super(message, HttpStatus.NOT_FOUND);
     }
-}package com.jahan.starterkit.shared.wrapper;
+}===== src/main/java/com/jahan/starterkit/shared/wrapper/CachedBodyHttpServletRequest.java =====
+package com.jahan.starterkit.shared.wrapper;
 
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -2875,16 +2954,138 @@ public class CachedBodyHttpServletRequest extends HttpServletRequestWrapper {
             return cachedBodyInputStream.read();
         }
     }
-}package com.jahan.starterkit;
+}===== pom.xml =====
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+		 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
 
-import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
+	<modelVersion>4.0.0</modelVersion>
 
-@SpringBootTest
-class StarterkitApplicationTests {
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>3.5.16</version>
+		<relativePath/>
+	</parent>
 
-	@Test
-	void contextLoads() {
-	}
+	<groupId>com.jahan</groupId>
+	<artifactId>starterkit</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
 
-}
+	<properties>
+		<java.version>21</java.version>
+	</properties>
+
+	<dependencies>
+
+		<!-- Spring Boot -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-web</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-thymeleaf</artifactId>
+		</dependency>
+
+		<!-- Database -->
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
+		<!-- Lombok -->
+		<dependency>
+			<groupId>org.projectlombok</groupId>
+			<artifactId>lombok</artifactId>
+			<optional>true</optional>
+		</dependency>
+
+		<!-- JWT -->
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-api</artifactId>
+			<version>0.12.6</version>
+		</dependency>
+
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-impl</artifactId>
+			<version>0.12.6</version>
+			<scope>runtime</scope>
+		</dependency>
+
+		<dependency>
+			<groupId>io.jsonwebtoken</groupId>
+			<artifactId>jjwt-jackson</artifactId>
+			<version>0.12.6</version>
+			<scope>runtime</scope>
+		</dependency>
+
+		<!-- Swagger -->
+		<dependency>
+			<groupId>org.springdoc</groupId>
+			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+			<version>2.8.9</version>
+		</dependency>
+
+		<!-- Test -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+
+	</dependencies>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>
